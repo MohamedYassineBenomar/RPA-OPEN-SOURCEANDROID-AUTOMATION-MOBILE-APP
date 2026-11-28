@@ -1,0 +1,292 @@
+package com.rpa.console
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import com.rpa.engine.Interp
+import com.rpa.engine.ScriptError
+import com.rpa.engine.StopSignal
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * The foreground service behind the floating console. It owns the screen mirror, the floating
+ * windows and the thread that runs the script, and lives until the user closes the console or
+ * Android ends the screen sharing.
+ */
+class ConsoleService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var projection: MediaProjection? = null
+    private var capturer: ScreenCapturer? = null
+    private var ui: FloatingUi? = null
+    private var overlays: OverlayManager? = null
+    private val ocr = OcrEngine()
+
+    private var interp: Interp? = null
+    private var scriptThread: Thread? = null
+    private var stopRequested = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP_SCRIPT -> {
+                stopScript()
+                return START_NOT_STICKY
+            }
+            ACTION_EXIT -> {
+                exit()
+                return START_NOT_STICKY
+            }
+        }
+        if (projection != null) return START_NOT_STICKY
+
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+            intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_DATA)
+        }
+        val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
+        try {
+            // Must happen before the projection is obtained, and promptly after the service starts.
+            startInForeground()
+            if (data == null) throw IllegalStateException("no screen-sharing grant")
+            if (!Settings.canDrawOverlays(this)) throw IllegalStateException(getString(R.string.need_overlay))
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            val p = manager.getMediaProjection(code, data) ?: throw IllegalStateException("screen sharing was refused")
+            projection = p
+            val c = ScreenCapturer(this, p) { main.post { onCaptureEnded() } }
+            c.start()
+            capturer = c
+        } catch (e: Exception) {
+            Log.e(TAG, "could not start", e)
+            Toast.makeText(this, "RPA Console could not start: ${e.message}", Toast.LENGTH_LONG).show()
+            shutdown()
+            return START_NOT_STICKY
+        }
+        overlays = OverlayManager(this)
+        ui = FloatingUi(this).also { it.show() }
+        isRunning = true
+        ocr.warmUp()
+        if (TouchService.instance == null) {
+            ui?.appendLog("Note: Touch control is off, so click() and swipe() will not work until you switch it on in the RPA Console app.")
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startInForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
+        )
+        val notification = buildNotification(false)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun buildNotification(scriptRunning: Boolean): Notification {
+        val immutable = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), immutable)
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, ConsoleService::class.java).setAction(ACTION_STOP_SCRIPT), immutable
+        )
+        val exit = PendingIntent.getService(
+            this, 2, Intent(this, ConsoleService::class.java).setAction(ACTION_EXIT), immutable
+        )
+        val b = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(getString(if (scriptRunning) R.string.notif_text_running else R.string.notif_text_idle))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+        if (scriptRunning) {
+            b.addAction(Notification.Action.Builder(null, getString(R.string.notif_stop_script), stop).build())
+        }
+        b.addAction(Notification.Action.Builder(null, getString(R.string.notif_exit), exit).build())
+        return b.build()
+    }
+
+    private fun updateNotification(scriptRunning: Boolean) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(scriptRunning))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not update notification", e)
+        }
+    }
+
+    // ----- running scripts --------------------------------------------------------------------------
+
+    /** Compiles and starts [source] on its own thread. Called on the main thread. */
+    fun runScript(source: String) {
+        val c = capturer ?: return
+        val o = overlays ?: return
+        val screen = ui ?: return
+        if (scriptThread?.isAlive == true) return
+
+        val host = AndroidHost(this, c, o, ocr) { line -> emit(line) }
+        val rt = Interp(host)
+        interp = rt
+        stopRequested = false
+        emit("▶ Run")
+        screen.onScriptStarting()
+        updateNotification(true)
+
+        val t = Thread(null, {
+            var error: String? = null
+            var finished = false
+            try {
+                val program = rt.compile(source)
+                // Fold the console away and give the screen a moment to redraw before the script
+                // looks at it or touches it.
+                val folded = CountDownLatch(1)
+                main.post {
+                    ui?.onScriptStarted()
+                    folded.countDown()
+                }
+                folded.await(2, TimeUnit.SECONDS)
+                Thread.sleep(SETTLE_MS)
+                finished = rt.run(program)
+            } catch (e: ScriptError) {
+                error = e.describe()
+            } catch (e: StopSignal) {
+                // stopped while still starting up
+            } catch (e: InterruptedException) {
+                // stopped while the console was folding away
+            } catch (e: Throwable) {
+                Log.e(TAG, "script thread failed", e)
+                error = "Internal error: $e"
+            }
+            val result = error
+            val done = finished
+            main.post { onScriptEnded(rt, done, result) }
+        }, "rpa-script", SCRIPT_STACK_BYTES)
+        scriptThread = t
+        t.start()
+    }
+
+    /** Script output goes to the console log, and to logcat (tag RpaScript) for `adb logcat` users. */
+    private fun emit(line: String) {
+        Log.i(SCRIPT_TAG, line)
+        ui?.appendLog(line)
+    }
+
+    private fun onScriptEnded(rt: Interp, finished: Boolean, error: String?) {
+        if (interp === rt) {
+            interp = null
+            scriptThread = null
+        }
+        overlays?.removeAll()
+        val message = when {
+            error != null -> "✗ $error"
+            finished -> "✓ " + (rt.stopMessage ?: "Script finished")
+            else -> "■ " + (rt.stopMessage ?: "Script stopped")
+        }
+        emit(message)
+        ui?.onScriptEnded(message, error != null)
+        updateNotification(false)
+    }
+
+    fun stopScript() {
+        val rt = interp ?: return
+        stopRequested = true
+        rt.stop()
+        // Wakes the script if it is sleeping, waiting for a touch to finish, or reading text.
+        scriptThread?.interrupt()
+    }
+
+    fun onBubbleLongPress() {
+        if (interp != null) {
+            stopScript()
+        } else {
+            Toast.makeText(this, "No script is running", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ----- shutting down ----------------------------------------------------------------------------
+
+    private fun onCaptureEnded() {
+        if (capturer == null) return
+        Toast.makeText(this, "Screen sharing ended — RPA Console closed", Toast.LENGTH_LONG).show()
+        exit()
+    }
+
+    /** Stops everything and removes the floating windows. */
+    fun exit() {
+        shutdown()
+    }
+
+    private fun shutdown() {
+        isRunning = false
+        stopScript()
+        ui?.destroy()
+        ui = null
+        overlays?.removeAll()
+        overlays = null
+        capturer?.release()
+        capturer = null
+        try {
+            projection?.stop()
+        } catch (_: RuntimeException) {
+        }
+        projection = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ui?.onScreenChanged()
+    }
+
+    override fun onDestroy() {
+        if (isRunning || projection != null) shutdown()
+        ocr.close()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "RpaConsole"
+        private const val SCRIPT_TAG = "RpaScript"
+        private const val CHANNEL = "console"
+        private const val NOTIFICATION_ID = 1
+        private const val EXTRA_CODE = "code"
+        private const val EXTRA_DATA = "data"
+        const val ACTION_STOP_SCRIPT = "com.rpa.console.STOP_SCRIPT"
+        const val ACTION_EXIT = "com.rpa.console.EXIT"
+
+        /** Deeply recursive scripts need more room than a default thread stack. */
+        private const val SCRIPT_STACK_BYTES = 16L * 1024 * 1024
+        private const val SETTLE_MS = 250L
+
+        /** True while the floating console is on screen. */
+        @Volatile
+        var isRunning = false
+            private set
+
+        fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
+            Intent(context, ConsoleService::class.java).putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data)
+
+        fun exitIntent(context: Context): Intent =
+            Intent(context, ConsoleService::class.java).setAction(ACTION_EXIT)
+    }
+}

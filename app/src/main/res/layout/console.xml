@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.rpa.console.ConsoleRootLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/console_bg"
+    android:padding="1dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/console_bar_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnRun"
+                style="@style/BarButton"
+                android:drawableStart="@drawable/ic_play"
+                android:paddingStart="12dp"
+                android:text="@string/run"
+                android:textColor="@color/green" />
+
+            <TextView
+                android:id="@+id/btnStop"
+                style="@style/BarButton"
+                android:drawableStart="@drawable/ic_stop"
+                android:text="@string/stop_script"
+                android:textColor="@color/red" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/btnPaste"
+                style="@style/BarButton"
+                android:text="@string/paste" />
+
+            <TextView
+                android:id="@+id/btnClear"
+                style="@style/BarButton"
+                android:text="@string/clear" />
+
+            <TextView
+                android:id="@+id/btnTab"
+                style="@style/BarButton"
+                android:text="@string/tab_log"
+                android:textColor="@color/blue" />
+
+            <ImageView
+                android:id="@+id/btnHide"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/hide_console"
+                android:scaleType="center"
+                android:src="@drawable/ic_minimize" />
+
+            <ImageView
+                android:id="@+id/btnExit"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/exit_console"
+                android:scaleType="center"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <EditText
+                android:id="@+id/editor"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:fontFamily="monospace"
+                android:gravity="top|start"
+                android:hint="@string/editor_hint"
+                android:imeOptions="flagNoExtractUi|flagNoFullscreen"
+                android:importantForAutofill="no"
+                android:inputType="textMultiLine|textNoSuggestions|textVisiblePassword"
+                android:overScrollMode="ifContentScrolls"
+                android:padding="10dp"
+                android:scrollbars="vertical"
+                android:textColor="@color/text"
+                android:textColorHint="@color/text_dim"
+                android:textSize="12sp" />
+
+            <ScrollView
+                android:id="@+id/logScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/logText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:padding="10dp"
+                    android:textColor="@color/text"
+                    android:textIsSelectable="true"
+                    android:textSize="12sp" />
+            </ScrollView>
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="26dp"
+            android:background="@color/surface"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:singleLine="true"
+            android:text="@string/status_ready"
+            android:textColor="@color/text_dim"
+            android:textSize="11sp" />
+    </LinearLayout>
+</com.rpa.console.ConsoleRootLayout>
