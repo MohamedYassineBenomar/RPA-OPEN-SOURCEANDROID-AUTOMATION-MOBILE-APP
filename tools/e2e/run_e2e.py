@@ -195,16 +195,22 @@ class Console:
         tap(*self.pos[rid])
 
 
-def open_console(bubble):
+def open_console(bubble=None):
+    """Taps the floating icon (wherever it currently is) unless the console is already open."""
     if find_console():
         return True
-    tap(*centre(bubble))
+    icon = find_bubble()
+    if not icon:
+        return False
+    tap(*centre(icon))
     return bool(wait_for(find_console, 6))
 
 
-def close_console(bubble):
+def close_console(bubble=None):
     if find_console():
-        tap(*centre(bubble))
+        icon = find_bubble()
+        if icon:
+            tap(*centre(icon))
         wait_for(lambda: not find_console(), 6)
 
 
@@ -288,7 +294,7 @@ def main():
     log(sh(f"am start -W -n {PKG}/.MainActivity").strip().replace("\n", " | "))
     time.sleep(2.5)
     check("touch service is bound", bool(wait_for(touch_service_bound, 20)))
-    thumbnail(screenshot("01-main"), "main")
+    thumbnail(screenshot("01-main"), "main", width=230)
 
     xml = ui_dump()
     play = node(xml, rid="playButton")
@@ -333,9 +339,13 @@ def main():
     con.learn()
     check("console shows editor and Run/Stop", all(k in con.pos for k in ("editor", "btnRun", "btnStop", "btnClear", "btnTab")), str(con.pos))
     screenshot("03-console")
+    docked = find_bubble()
+    check("icon parks below the open console", bool(docked and docked[1] >= console[3] and docked != bubble), f"icon {docked}, console {console}")
 
     close_console(bubble)
     check("tapping the icon again closes the console", find_console() is None)
+    time.sleep(0.8)
+    check("icon returns to its place when the console closes", find_bubble() == bubble, f"{find_bubble()} vs {bubble}")
 
     # --- typing a script into the editor ------------------------------------------------------------
     open_console(bubble)
@@ -346,7 +356,7 @@ def main():
     log("focus after tapping the editor: " + focus_info())
     type_text(TYPED_SCRIPT)
     time.sleep(1)
-    thumbnail(screenshot("04-typed"), "typed", crop=console)
+    thumbnail(screenshot("04-typed"), "typed", width=230, crop=(0, 0, 1080, 1500) if console else None)
     ed = node(ui_dump(), rid="editor")
     log("editor node after typing: " + (str({k: ed[0].get(k) for k in ("text", "focused", "password", "hint")}) if ed else "missing"))
     press_run(con, bubble)
@@ -354,7 +364,7 @@ def main():
     check("a script typed into the editor runs", "typed 42" in out, out[-300:])
     time.sleep(3.5)
     check("console comes back with the result of a short script", find_console() is not None)
-    thumbnail(screenshot("05-result"), "result", crop=console)
+    screenshot("05-result")
     close_console(bubble)
 
     # --- a shared script that draws, reads pixels, clicks and reads text ----------------------------
@@ -363,7 +373,6 @@ def main():
         press_run(con, bubble)
         time.sleep(2.2)
         shot = screenshot("06-running")
-        thumbnail(shot, "running")
         check("console folds away when the script starts", find_console() is None)
         try:
             check("on-screen text is drawn where the script asked", pixel(shot, 204, 704) == (255, 128, 0), str(pixel(shot, 204, 704)))
@@ -395,7 +404,7 @@ def main():
         check("endless script is running", "TICK3" in out)
         open_console(bubble)
         time.sleep(1)
-        thumbnail(screenshot("07-running-console"), "running-console", crop=console)
+        screenshot("07-running-console")
         con.tap("btnStop")
         wait_for(lambda: "■" in script_log(), 10)
         out = script_log()
@@ -408,7 +417,7 @@ def main():
         press_run(con, bubble)
         out = wait_log("TICK3", 20)
         check("endless script is running again", "TICK3" in out)
-        bx, by = centre(bubble)
+        bx, by = centre(find_bubble())
         sh(f"input swipe {bx} {by} {bx} {by} 1300")
         wait_for(lambda: "■" in script_log(), 10)
         out = script_log()
@@ -423,7 +432,7 @@ def main():
         check("syntax error is reported with its position", "✗" in out and "line 1" in out, out[-300:])
         time.sleep(1.5)
         check("console stays open to show the error", find_console() is not None)
-        thumbnail(screenshot("08-error"), "error", crop=console)
+        screenshot("08-error")
 
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])

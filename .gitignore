@@ -11,3 +11,4 @@ captures/
 *.aab
 !dist/*.apk
 .DS_Store
+gradle-attempt.log

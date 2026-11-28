@@ -48,6 +48,11 @@ class FloatingUi(private val service: ConsoleService) {
     @Volatile private var bubbleX = 0
     @Volatile private var bubbleY = 0
     @Volatile private var bubbleAside = false
+
+    // While the console is open the icon parks just below it, so it never covers the text.
+    private var docked = false
+    private var homeX = 0
+    private var homeY = 0
     private val bubbleSize = dp(52)
 
     private var root: ConsoleRootLayout? = null
@@ -231,7 +236,10 @@ class FloatingUi(private val service: ConsoleService) {
                 MotionEvent.ACTION_UP -> {
                     main.removeCallbacks(longPress)
                     if (moved) {
-                        prefs.edit().putInt(KEY_BUBBLE_X, bubbleLp.x).putInt(KEY_BUBBLE_Y, bubbleLp.y).apply()
+                        // A position chosen while the console is open is only for as long as it is open.
+                        if (!docked) {
+                            prefs.edit().putInt(KEY_BUBBLE_X, bubbleLp.x).putInt(KEY_BUBBLE_Y, bubbleLp.y).apply()
+                        }
                     } else if (!longFired) {
                         // Posted, because opening the console re-adds this very view.
                         main.post { toggleConsole() }
@@ -368,6 +376,7 @@ class FloatingUi(private val service: ConsoleService) {
         consoleLp = lp
         consoleShown = true
         raiseBubble()
+        dockBubble()
         applyTab()
         refreshButtons()
         refreshStatus()
@@ -386,6 +395,38 @@ class FloatingUi(private val service: ConsoleService) {
         }
         consoleShown = false
         main.removeCallbacks(tick)
+        undockBubble()
+    }
+
+    /** Moves the icon to just under the console's bottom-right corner while the console is open. */
+    private fun dockBubble() {
+        val v = root ?: return
+        // Posted: the console's place on screen is known only after its first layout.
+        v.post {
+            if (!consoleShown || !bubbleAdded || v.width == 0) return@post
+            val at = IntArray(2)
+            v.getLocationOnScreen(at)
+            if (!docked) {
+                docked = true
+                homeX = bubbleLp.x
+                homeY = bubbleLp.y
+            }
+            bubbleLp.x = at[0] + v.width - bubbleSize
+            bubbleLp.y = at[1] + v.height + dp(6)
+            clampBubble(screenSize())
+            updateBubble()
+        }
+    }
+
+    private fun undockBubble() {
+        if (!docked) return
+        docked = false
+        bubbleLp.x = homeX
+        bubbleLp.y = homeY
+        if (bubbleAdded) {
+            clampBubble(screenSize())
+            updateBubble()
+        }
     }
 
     /** Keeps the icon above the console so it can always be tapped to close it. */
@@ -634,6 +675,7 @@ class FloatingUi(private val service: ConsoleService) {
             } catch (e: RuntimeException) {
                 Log.w(TAG, "could not resize the console", e)
             }
+            main.postDelayed({ dockBubble() }, 300)
         }
     }
 

@@ -35,6 +35,9 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Keep downloaded dependencies between runs on every branch, not only the default one.
+          cache-read-only: false
 
       - name: Version
         id: version
@@ -49,11 +52,11 @@ jobs:
           echo "RPA_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
       - name: Engine tests
-        run: ./gradlew :engine:test
+        run: tools/ci/gradle-retry.sh :engine:test
 
       - name: Build APK
         run: |
-          ./gradlew :app:assembleRelease
+          tools/ci/gradle-retry.sh :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "RPA-Console-${RPA_VERSION_NAME}.apk"
           ls -l RPA-Console-*.apk
 
@@ -70,7 +73,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api-level: [34]
+        # Android 10, 12, 14 and 16
+        api-level: [29, 31, 34, 36]
     steps:
       - uses: actions/checkout@v4
 
@@ -83,7 +87,7 @@ jobs:
 
       # Same code and build settings as the published APK, with emulator (x86_64) native libraries.
       - name: Build APK for the emulator
-        run: ./gradlew :app:assembleRelease -PrpaAbis=x86_64
+        run: tools/ci/gradle-retry.sh :app:assembleRelease -PrpaAbis=x86_64
 
       - name: Enable KVM
         run: |
