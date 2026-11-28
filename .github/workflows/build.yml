@@ -7,7 +7,9 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 concurrency:

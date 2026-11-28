@@ -41,6 +41,8 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
   icon to move it.
 - **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
   seconds). The script is saved automatically.
+- A script can also be sent to the app: use **Share** on the text in any app (or open a `.txt`
+  file) and pick RPA Console, then tap **Load into console**.
 - **Run** starts the script. The console folds away so the script can see and touch the whole
   screen; the icon turns green while it runs.
 - **Stop** ends the script. Holding the floating icon also stops it, without opening the console.
