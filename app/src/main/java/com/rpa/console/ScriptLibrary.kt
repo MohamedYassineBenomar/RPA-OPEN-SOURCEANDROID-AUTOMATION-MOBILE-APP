@@ -258,13 +258,20 @@ class ScriptLibrary(val root: File) {
         }
     }
 
-    /** Writes a whole file or nothing, so a crash midway never leaves half a script behind. */
+    /**
+     * Writes a whole file or nothing: the data goes to a temporary file, is flushed to the storage
+     * chip, and only then takes the real name, so a crash or power cut never leaves half a script.
+     */
     private fun writeAtomically(file: File, bytes: ByteArray) {
         val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeBytes(bytes)
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(bytes)
+            out.flush()
+            out.fd.sync()
+        }
         if (!tmp.renameTo(file)) {
-            file.delete()
-            if (!tmp.renameTo(file)) throw IOException("could not write $file")
+            tmp.delete()
+            throw IOException("could not write $file")
         }
     }
 

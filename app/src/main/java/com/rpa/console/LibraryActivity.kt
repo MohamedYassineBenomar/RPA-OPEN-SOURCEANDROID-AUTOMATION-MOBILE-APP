@@ -86,7 +86,7 @@ class LibraryActivity : Activity() {
         header(getString(R.string.projects_title), getString(R.string.projects_subtitle))
         add(ui.button(getString(R.string.new_project), Views.Kind.PRIMARY) {
             askName(getString(R.string.new_project), "", getString(R.string.create)) { name ->
-                open(lib.createProject(name).id)
+                safely { open(lib.createProject(name).id) }
             }
         })
         add(ui.space(14))
@@ -105,7 +105,7 @@ class LibraryActivity : Activity() {
     private fun projectMenu(p: ScriptLibrary.Project) {
         choose(p.name, listOf(getString(R.string.rename), getString(R.string.delete))) { i ->
             if (i == 0) {
-                askName(getString(R.string.rename_project), p.name, getString(R.string.rename)) { lib.renameProject(p.id, it); render() }
+                askName(getString(R.string.rename_project), p.name, getString(R.string.rename)) { safely { lib.renameProject(p.id, it); render() } }
             } else {
                 confirm(
                     getString(R.string.delete_project_q, p.name),
@@ -160,7 +160,7 @@ class LibraryActivity : Activity() {
             .setPositiveButton(R.string.save) { _, _ ->
                 if (code.text.isBlank()) {
                     toast(getString(R.string.code_empty))
-                } else {
+                } else safely {
                     val s = lib.createScript(p.id, name.text.toString(), code.text.toString(), note.text.toString())
                     toast(getString(R.string.saved_as, "${s.name} v1"))
                     render()
@@ -173,7 +173,7 @@ class LibraryActivity : Activity() {
     private fun scriptMenu(s: ScriptLibrary.Script) {
         choose(s.name, listOf(getString(R.string.rename), getString(R.string.delete))) { i ->
             if (i == 0) {
-                askName(getString(R.string.rename_script), s.name, getString(R.string.rename)) { lib.renameScript(s.ref, it); render() }
+                askName(getString(R.string.rename_script), s.name, getString(R.string.rename)) { safely { lib.renameScript(s.ref, it); render() } }
             } else {
                 confirm(
                     getString(R.string.delete_script_q, s.name),
@@ -240,9 +240,11 @@ class LibraryActivity : Activity() {
                     toast(getString(R.string.code_empty))
                     return@setPositiveButton
                 }
-                val r = lib.saveVersion(s.ref, code.text.toString(), note.text.toString())
-                toast(if (r.created) getString(R.string.saved_as, "v${r.number}") else getString(R.string.no_changes, r.number))
-                render()
+                safely {
+                    val r = lib.saveVersion(s.ref, code.text.toString(), note.text.toString())
+                    toast(if (r.created) getString(R.string.saved_as, "v${r.number}") else getString(R.string.no_changes, r.number))
+                    render()
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -261,7 +263,7 @@ class LibraryActivity : Activity() {
         choose("v${v.number}", actions) { i ->
             when (i) {
                 0 -> play(s, v.number)
-                1 -> {
+                1 -> safely {
                     lib.pin(s.ref, if (pinnedHere) 0 else v.number)
                     render()
                 }
@@ -272,8 +274,10 @@ class LibraryActivity : Activity() {
                     toast(getString(R.string.copied))
                 }
                 4 -> askName(getString(R.string.edit_note), v.note, getString(R.string.save), allowEmpty = true) {
-                    lib.setNote(s.ref, v.number, it)
-                    render()
+                    safely {
+                        lib.setNote(s.ref, v.number, it)
+                        render()
+                    }
                 }
                 5 -> if (s.versions.size <= 1) {
                     toast(getString(R.string.last_version))
@@ -372,6 +376,16 @@ class LibraryActivity : Activity() {
     }
 
     private fun toast(text: CharSequence) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    /** Runs a change to the library, reporting a failure (such as a full storage) instead of crashing. */
+    private fun safely(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            toast(getString(R.string.save_failed, e.message ?: e.javaClass.simpleName))
+            render()
+        }
+    }
 
     companion object {
         const val EXTRA_PROJECT = "project"

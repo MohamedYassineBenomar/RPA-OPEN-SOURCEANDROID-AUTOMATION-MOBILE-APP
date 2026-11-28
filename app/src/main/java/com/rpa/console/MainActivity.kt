@@ -47,12 +47,25 @@ class MainActivity : Activity() {
         importCard = findViewById(R.id.importCard)
         importText = findViewById(R.id.importText)
         findViewById<Button>(R.id.importLoadButton).setOnClickListener {
-            received?.let {
-                ConsoleService.loadScript(this, it)
+            val text = received ?: return@setOnClickListener
+            val load = {
+                ConsoleService.loadScript(this, text)
                 Toast.makeText(this, R.string.import_loaded, Toast.LENGTH_LONG).show()
+                received = null
+                refresh()
             }
-            received = null
-            refresh()
+            // Do not silently replace work in the console that is not saved in a project.
+            val unsaved = ConsoleService.unsavedLabel(this)
+            if (unsaved == null || ScriptStore.load(this) == text) {
+                load()
+            } else {
+                Views(this).dialog()
+                    .setTitle(R.string.replace_unsaved_q)
+                    .setMessage(getString(R.string.replace_unsaved_import, unsaved))
+                    .setPositiveButton(R.string.yes_continue) { _, _ -> load() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         }
         findViewById<Button>(R.id.importSaveButton).setOnClickListener {
             val text = received ?: return@setOnClickListener

@@ -344,6 +344,7 @@ class FloatingUi(private val service: ConsoleService) {
             editor.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
         }
         editor.setText(ScriptStore.load(service))
+        Library.get(service) // runs the one-time migration first, which may set what is loaded
         loaded = Library.loaded(service)
         reloadLoaded()
         editor.addTextChangedListener(object : TextWatcher {
@@ -639,25 +640,31 @@ class FloatingUi(private val service: ConsoleService) {
 
     /** Saves the editor as the next version of its script, or asks where to keep a new script. */
     private fun onSave() {
+        reloadLoaded()
         val text = editor.text.toString()
         if (text.isBlank()) {
-            setIdleStatus(service.getString(R.string.editor_empty_save), true)
+            tell(service.getString(R.string.editor_empty_save), true)
             return
         }
         val lib = Library.get(service)
         val l = loaded
-        if (l == null || lib.script(l.ref) == null) {
+        if (l == null) {
             pickScript = null
             if (pickProject?.let { lib.project(it) } == null) pickProject = null
             setTab(Tab.LIBRARY)
-            setIdleStatus(service.getString(R.string.choose_where_to_save), false)
+            tell(service.getString(R.string.choose_where_to_save), false)
+            return
+        }
+        if (!edited) {
+            // Saving an unchanged older version would only add a copy of it as the newest.
+            tell("No changes to save — this is v${l.version} as saved", false)
             return
         }
         saveScript()
         val r = try {
             lib.saveVersion(l.ref, text)
         } catch (e: Exception) {
-            setIdleStatus("Could not save: ${e.message}", true)
+            tell("Could not save: ${e.message}", true)
             return
         }
         val v = Library.Loaded(l.ref, r.number)
@@ -666,21 +673,21 @@ class FloatingUi(private val service: ConsoleService) {
         loadedCode = text
         loadedLabel = Library.label(lib, v)
         refreshEdited()
-        setIdleStatus(if (r.created) "Saved as v${r.number}" else "No changes since v${r.number}", false)
+        tell(if (r.created) "Saved as v${r.number}" else "No changes since v${r.number}", false)
         if (tab == Tab.LIBRARY) renderLibrary()
     }
 
     private fun saveAsNewScript(project: ScriptLibrary.Project, name: String) {
         val text = editor.text.toString()
         if (text.isBlank()) {
-            setIdleStatus(service.getString(R.string.editor_empty_save), true)
+            tell(service.getString(R.string.editor_empty_save), true)
             return
         }
         val lib = Library.get(service)
         val s = try {
             lib.createScript(project.id, name, text)
         } catch (e: Exception) {
-            setIdleStatus("Could not save: ${e.message}", true)
+            tell("Could not save: ${e.message}", true)
             return
         }
         val v = Library.Loaded(s.ref, 1)
@@ -690,7 +697,7 @@ class FloatingUi(private val service: ConsoleService) {
         loadedLabel = Library.label(lib, v)
         refreshEdited()
         pickScript = s.id
-        setIdleStatus("Saved as ${project.name} › ${s.name} v1", false)
+        tell("Saved as ${project.name} › ${s.name} v1", false)
         renderLibrary()
     }
 
@@ -699,7 +706,10 @@ class FloatingUi(private val service: ConsoleService) {
      * tap of the same button, so a stray tap never throws work away.
      */
     private fun mayReplaceEditor(key: String, newCode: String): Boolean {
-        if (!edited || editor.text.toString() == newCode) return true
+        reloadLoaded()
+        // Text just removed with Clear can still be brought back with Undo, so it counts as unsaved.
+        val undoable = cleared?.let { it.isNotBlank() && it != loadedCode } ?: false
+        if ((!edited && !undoable) || editor.text.toString() == newCode) return true
         val now = SystemClock.uptimeMillis()
         if (discardArmed == key && now - discardArmedAt < 4000) {
             discardArmed = null
@@ -707,7 +717,7 @@ class FloatingUi(private val service: ConsoleService) {
         }
         discardArmed = key
         discardArmedAt = now
-        setIdleStatus(service.getString(R.string.unsaved_tap_again), true)
+        tell(service.getString(R.string.unsaved_tap_again), true)
         return false
     }
 
@@ -715,13 +725,13 @@ class FloatingUi(private val service: ConsoleService) {
         val code = Library.get(service).code(s.ref, number) ?: return
         if (!mayReplaceEditor("open/${s.id}/$number", code)) return
         loadVersion(Library.Loaded(s.ref, number), code)
-        setIdleStatus("Opened ${loadedLabel ?: s.name}", false)
+        tell("Opened ${loadedLabel ?: s.name}", false)
     }
 
     /** Loads a version into the editor and runs it at once. */
     private fun runVersion(s: ScriptLibrary.Script, number: Int) {
         if (running) {
-            setIdleStatus("A script is already running — stop it first", true)
+            tell("A script is already running — stop it first", true)
             return
         }
         val code = Library.get(service).code(s.ref, number) ?: return
@@ -732,6 +742,7 @@ class FloatingUi(private val service: ConsoleService) {
 
     private fun renderLibrary() {
         if (root == null) return
+        reloadLoaded()
         libraryList.removeAllViews()
         val lib = Library.get(service)
         val project = pickProject?.let { lib.project(it) }
@@ -775,8 +786,12 @@ class FloatingUi(private val service: ConsoleService) {
             }
         }
         inputRow(service.getString(R.string.new_project_name), service.getString(R.string.create)) { name ->
-            pickProject = lib.createProject(name).id
-            pickScript = null
+            try {
+                pickProject = lib.createProject(name).id
+                pickScript = null
+            } catch (e: Exception) {
+                tell("Could not create the project: ${e.message}", true)
+            }
             renderLibrary()
         }
     }
@@ -929,7 +944,7 @@ class FloatingUi(private val service: ConsoleService) {
         val submit = {
             val name = input.text.toString().trim()
             if (name.isEmpty()) {
-                setIdleStatus("Type a name first", true)
+                tell("Type a name first", true)
             } else {
                 hideKeyboard()
                 onSubmit(name)
@@ -977,6 +992,12 @@ class FloatingUi(private val service: ConsoleService) {
         } else {
             showStatus(idleStatus, idleStatusIsError)
         }
+    }
+
+    /** A message about a projects action: on the status line, or as a toast while a script runs. */
+    private fun tell(text: CharSequence, error: Boolean) {
+        setIdleStatus(text, error)
+        if (running) Toast.makeText(service, text, Toast.LENGTH_LONG).show()
     }
 
     private fun setIdleStatus(text: CharSequence, error: Boolean) {

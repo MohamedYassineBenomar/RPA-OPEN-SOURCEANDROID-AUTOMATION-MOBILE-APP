@@ -146,6 +146,7 @@
     <string name="replace_unsaved_q">Replace the console\'s script?</string>
     <string name="replace_unsaved_text">The console has changes that are not saved (%s). Replace them with this version?</string>
     <string name="save_to_project">Save to project</string>
+    <string name="replace_unsaved_import">The console has changes that are not saved (%s). Replace them with the received script? To keep both, tap Cancel, then Save to project.</string>
     <string name="same_name_hint">If the project already has a script with this name, this becomes its next version.</string>
     <string name="saved_new_script">Saved as "%1$s" in %2$s</string>
     <string name="saved_version_of">Saved as v%1$d of "%2$s" in %3$s</string>
