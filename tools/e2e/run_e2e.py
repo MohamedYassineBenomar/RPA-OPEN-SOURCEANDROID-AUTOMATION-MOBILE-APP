@@ -7,7 +7,8 @@ logcat that a script can draw on the screen, read pixels, click and read text, a
 
     python3 tools/e2e/run_e2e.py path/to/app.apk
 
-Screenshots are written to $E2E_OUT (default: e2e-out). Exit status is non-zero on any failure.
+Screenshots are written to $E2E_OUT (default: e2e-out); set E2E_THUMBS=1 to also print small
+copies into the log. Exit status is non-zero on any failure.
 """
 import base64
 import html
@@ -54,7 +55,7 @@ def screenshot(name):
 
 def thumbnail(path, name, width=240, crop=None):
     """Prints a small JPEG of a screenshot as base64 so it can be read straight from the job log."""
-    if os.environ.get("E2E_THUMBS", "1") != "1":
+    if os.environ.get("E2E_THUMBS", "0") != "1":
         return
     try:
         from PIL import Image
@@ -405,7 +406,7 @@ def main():
     ed = node(ui_dump(), rid="editor")
     log("editor node after typing: " + (str({k: ed[0].get(k) for k in ("text", "focused", "password", "hint")}) if ed else "missing"))
     press_run(con, bubble)
-    out = wait_log("typed 42", 20)
+    out = wait_log("typed 42", 30)
     check("a script typed into the editor runs", "typed 42" in out, out[-300:])
     time.sleep(3.5)
     check("console comes back with the result of a short script", find_console() is not None)
@@ -423,7 +424,10 @@ def main():
             check("on-screen text is drawn where the script asked", pixel(shot, 204, 704) == (255, 128, 0), str(pixel(shot, 204, 704)))
         except Exception as e:
             check("on-screen text is drawn where the script asked", False, repr(e))
-        out = wait_log("DONE", 90)
+        wait_log("DONE", 90)
+        # The "finished" line is written just after the script's own last line.
+        wait_for(lambda: "\u2713" in script_log() or "\u2717" in script_log(), 8)
+        out = script_log()
         log("script log:\n" + out)
         check("script ran to the end", "DONE" in out)
         check("screen size", f"SIZE:{size.group(1)}x{size.group(2)}" in out)

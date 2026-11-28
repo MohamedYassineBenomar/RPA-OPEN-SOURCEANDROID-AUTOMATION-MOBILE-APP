@@ -70,7 +70,8 @@ for scripts written for this app. Reads from a `Cache.screen()` snapshot are nev
 - **"Clicks and swipes need Touch control"** in the log — the accessibility service is off. Phones
   switch it off when the app is force-stopped; turn it back on from the main screen.
 - **The console closed by itself** — Android ended the screen sharing (for example when the phone
-  was locked, on Android 15 and later). Press Start console again.
+  was locked, on Android 15 and later, or when sharing was stopped from the status bar). Press
+  Start console again. The recording indicator in the status bar is normal while the console runs.
 - **A script reads wrong colours** — something is covering that part of the screen: the floating
   icon, the console, or a label the script drew itself.
 
