@@ -214,6 +214,34 @@ def close_console(bubble=None):
         wait_for(lambda: not find_console(), 6)
 
 
+def main_screen():
+    """Brings the app's main screen to the front and returns its accessibility tree."""
+    xml = ""
+    for attempt in range(5):
+        sh(f"am start -W -n {PKG}/.MainActivity")
+        time.sleep(1.5)
+        xml = ui_dump()
+        if node(xml, rid="playButton"):
+            return xml
+        if node(xml, rid="overlayState"):
+            # Right screen, but the Start button is below the fold.
+            sh("input swipe 540 1700 540 700 300")
+            time.sleep(1)
+            xml = ui_dump()
+            if node(xml, rid="playButton"):
+                return xml
+        shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:10]
+        log(f"main screen is not in front (attempt {attempt + 1}); focus: {focus_info()}; showing: {shown}")
+        # A slow emulator sometimes puts up an "isn't responding" dialog; let it wait.
+        button = node(xml, text_re=r"^(wait|ok|got it|close)$")
+        if button:
+            tap(*button[1])
+        else:
+            sh("input keyevent KEYCODE_BACK")
+        time.sleep(3)
+    return xml
+
+
 def focus_info():
     return " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines())
 
@@ -227,9 +255,14 @@ def share_script(text):
         log("share failed: " + out.strip()[:300])
         return False
     time.sleep(1.5)
-    load = node(ui_dump(), rid="importLoadButton")
+    load = None
+    for _ in range(3):
+        load = node(ui_dump(), rid="importLoadButton")
+        if load:
+            break
+        log(f"no 'Load into console' button yet; focus: {focus_info()}")
+        time.sleep(2)
     if not load:
-        log("no 'Load into console' button after sharing")
         return False
     tap(*load[1])
     time.sleep(1)
@@ -307,18 +340,10 @@ def main():
             if re.search(r"ccessibility|EnhancedConfirmation|restricted", l))[-3500:])
     check("touch service is bound", touch_service_bound())
     # Bring the main screen to the front again so that it shows the new state.
-    sh(f"am start -W -n {PKG}/.MainActivity")
-    time.sleep(1.5)
+    xml = main_screen()
     screenshot("01-main")
-
-    xml = ui_dump()
     play = node(xml, rid="playButton")
-    if not play:
-        sh("input swipe 540 1700 540 700 300")
-        time.sleep(1)
-        xml = ui_dump()
-        play = node(xml, rid="playButton")
-    if not check("main screen shows the Start button", play is not None):
+    if not check("main screen shows the Start button", play is not None, focus_info()):
         return
     for rid in ("overlayState", "touchState"):
         n = node(xml, rid=rid)
