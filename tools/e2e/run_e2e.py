@@ -276,7 +276,16 @@ def share_script(text):
     if not load:
         return False
     tap(*load[1])
-    time.sleep(1)
+    time.sleep(1.2)
+    # The console's current text is not saved in a project, so the app asks before replacing it.
+    xml = ui_dump()
+    if "Replace the console" in html.unescape(xml):
+        yes = node(xml, rid="android:id/button1")
+        log("app asks before replacing unsaved console text; answering " + (yes[0].get("text", "?") if yes else "nothing found"))
+        if not yes:
+            return False
+        tap(*yes[1])
+        time.sleep(1)
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1.5)
     return True
