@@ -1,0 +1,164 @@
+package com.rpa.console
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class ScriptLibraryTest {
+    private val dir: File = Files.createTempDirectory("library-test").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    private fun lib() = ScriptLibrary(File(dir, "library"))
+
+    @Test
+    fun projectsScriptsAndVersionsSurviveAReopen() {
+        val lib = lib()
+        val p = lib.createProject("Farm game")
+        val s = lib.createScript(p.id, "Daily loop", "print(1);", "first try")
+        assertEquals(1, s.versions.size)
+        assertEquals(Saved(2, true), lib.saveVersion(s.ref, "print(2);", "faster"))
+        assertEquals(Saved(3, true), lib.saveVersion(s.ref, "print(3);"))
+
+        // A fresh instance reads the same files.
+        val again = lib()
+        val project = again.projects().single()
+        assertEquals("Farm game", project.name)
+        val script = project.scripts.single()
+        assertEquals("Daily loop", script.name)
+        assertEquals(listOf(3, 2, 1), script.versions.map { it.number })
+        assertEquals("faster", script.versions[1].note)
+        assertEquals("first try", script.versions[2].note)
+        assertEquals("print(2);", again.code(script.ref, 2))
+        assertEquals(3, script.toPlay?.number)
+    }
+
+    @Test
+    fun savingUnchangedCodeDoesNotAddAVersion() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "same")
+        assertEquals(Saved(1, false), lib.saveVersion(s.ref, "same"))
+        assertEquals(1, lib.script(s.ref)!!.versions.size)
+    }
+
+    @Test
+    fun pinnedVersionIsPlayedUntilUnpinnedOrDeleted() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "v1")
+        lib.saveVersion(s.ref, "v2")
+        lib.saveVersion(s.ref, "v3")
+        assertTrue(lib.pin(s.ref, 2))
+        assertEquals(2, lib.script(s.ref)!!.toPlay?.number)
+        assertFalse("cannot pin a missing version", lib.pin(s.ref, 9))
+
+        assertTrue(lib.deleteVersion(s.ref, 2))
+        val after = lib.script(s.ref)!!
+        assertEquals(0, after.pinned)
+        assertEquals(3, after.toPlay?.number)
+
+        assertTrue(lib.pin(s.ref, 1))
+        assertTrue(lib.pin(s.ref, 0))
+        assertEquals(3, lib.script(s.ref)!!.toPlay?.number)
+    }
+
+    @Test
+    fun versionNumbersAreNeverReused() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "a")
+        lib.saveVersion(s.ref, "b")
+        assertTrue(lib.deleteVersion(s.ref, 2))
+        assertEquals(Saved(3, true), lib.saveVersion(s.ref, "c"))
+        assertEquals(listOf(3, 1), lib.script(s.ref)!!.versions.map { it.number })
+    }
+
+    @Test
+    fun theLastVersionCannotBeDeleted() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "a")
+        assertFalse(lib.deleteVersion(s.ref, 1))
+        assertEquals("a", lib.code(s.ref, 1))
+    }
+
+    @Test
+    fun namesStayUniqueAndClean() {
+        val lib = lib()
+        val a = lib.createProject("  Game\n A ")
+        val b = lib.createProject("game a")
+        assertEquals("Game A", a.name)
+        assertEquals("game a (2)", b.name)
+        assertEquals("Untitled", lib.createProject("   ").name)
+
+        assertEquals("Script 1", lib.nextScriptName(a.id))
+        val s1 = lib.createScript(a.id, lib.nextScriptName(a.id), "x")
+        assertEquals("Script 1", s1.name)
+        assertEquals("Script 2", lib.nextScriptName(a.id))
+        assertEquals("script 1 (2)", lib.createScript(a.id, "script 1", "y").name)
+        assertNotNull(lib.findScript(a.id, "SCRIPT 1"))
+
+        assertTrue(lib.renameScript(s1.ref, "Boss fight"))
+        assertEquals("Boss fight", lib.script(s1.ref)!!.name)
+        assertTrue(lib.renameProject(a.id, "Game B"))
+        assertEquals("Game B", lib.project(a.id)!!.name)
+    }
+
+    @Test
+    fun renamingKeepsVersionsAndPin() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "a")
+        lib.saveVersion(s.ref, "b")
+        lib.pin(s.ref, 1)
+        lib.renameScript(s.ref, "T")
+        val after = lib.script(s.ref)!!
+        assertEquals(1, after.pinned)
+        assertEquals(Saved(3, true), lib.saveVersion(s.ref, "c"))
+    }
+
+    @Test
+    fun deletingRemovesFilesAndRefusesStrangeIds() {
+        val lib = lib()
+        val p = lib.createProject("P")
+        val s = lib.createScript(p.id, "S", "a")
+        assertFalse(lib.deleteScript(ScriptLibrary.Ref(p.id, "..")))
+        assertFalse(lib.deleteProject(".."))
+        assertTrue(lib.deleteScript(s.ref))
+        assertNull(lib.script(s.ref))
+        assertTrue(lib.deleteProject(p.id))
+        assertTrue(lib.projects().isEmpty())
+        assertTrue(File(dir, "library").isDirectory)
+    }
+
+    @Test
+    fun notesCanBeChangedAndUnicodeCodeIsKept() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("Jeu é"), "Écran ▶", "print(\"héllo ✓\");")
+        assertTrue(lib.setNote(s.ref, 1, "works on the new map"))
+        val again = lib()
+        assertEquals("works on the new map", again.script(s.ref)!!.versions.single().note)
+        assertEquals("print(\"héllo ✓\");", again.code(s.ref, 1))
+        assertEquals("Jeu é", again.projects().single().name)
+    }
+
+    @Test
+    fun brokenFilesAreSkipped() {
+        val lib = lib()
+        val p = lib.createProject("P")
+        File(File(dir, "library"), "notaproject").mkdirs()
+        File(File(File(dir, "library"), p.id), "zzzzzzzz").mkdirs() // a folder without script.properties
+        assertEquals(1, lib.projects().size)
+        assertTrue(lib.projects().single().scripts.isEmpty())
+    }
+
+    private fun ScriptLibrary.createScript(p: ScriptLibrary.Project, name: String, code: String) =
+        createScript(p.id, name, code)
+
+    private fun Saved(number: Int, created: Boolean) = ScriptLibrary.Saved(number, created)
+}

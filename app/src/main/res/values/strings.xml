@@ -33,7 +33,7 @@
     <string name="speed_compat_text">Like Macrorify: each look at the screen takes about 25 ms, as it does there. Scripts written for Macrorify often count loop rounds as time, so this keeps them behaving the same. Applies from the next Run.</string>
     <string name="speed_max_text">Maximum: screen reads take no extra time, so loops run several times faster than in Macrorify. Best for scripts written for this app. Applies from the next Run.</string>
     <string name="howto_title">How it works</string>
-    <string name="howto_text">1. Press Start console. A floating  &gt;_  icon appears.\n2. Open the app you want to automate and tap the icon: the console opens.\n3. Paste your script and press Run. The console folds away so the script can see and touch the screen.\n4. Tap the icon again to reopen the console, read the log or press Stop. Holding the icon also stops the script.</string>
+    <string name="howto_text">1. Press Start console. A floating  &gt;_  icon appears.\n2. Open the app you want to automate and tap the icon: the console opens.\n3. Paste your script and press Run. The console folds away so the script can see and touch the screen.\n4. Tap the icon again to reopen the console, read the log or press Stop. Holding the icon also stops the script.\n5. Keep your scripts in Projects: every Save keeps a new version, and ▶ Play puts a script into the console.</string>
 
     <string name="need_overlay">Allow \"Display over other apps\" first</string>
     <string name="capture_denied">Screen sharing was not allowed, so the console was not started</string>
@@ -58,6 +58,23 @@
     <string name="undo">Undo</string>
     <string name="tab_log">Log</string>
     <string name="tab_script">Script</string>
+    <string name="tab_projects">Projects</string>
+    <string name="tab_editor">Editor</string>
+    <string name="unsaved_script">not saved in a project</string>
+    <string name="title_unsaved">Not saved in a project — tap Save to keep it</string>
+    <string name="title_edited">edited</string>
+    <string name="recent">Recently run</string>
+    <string name="all_projects">Projects</string>
+    <string name="back_to_projects">‹ Projects</string>
+    <string name="new_project_name">New project name</string>
+    <string name="new_script_name">Name, to save the editor here as a new script</string>
+    <string name="save_here">Save here</string>
+    <string name="console_projects_empty">No projects yet. Type a name below to create one.</string>
+    <string name="console_scripts_empty">No scripts in this project yet. Paste a script in the editor, then name it below.</string>
+    <string name="choose_where_to_save">Choose a project, then name the script and tap Save here</string>
+    <string name="editor_empty_save">The editor is empty — paste a script first</string>
+    <string name="unsaved_tap_again">The editor has unsaved changes — Save them, or tap again to replace them</string>
+    <string name="open_version">Open</string>
     <string name="editor_hint">Paste your script here, then press Run</string>
     <string name="status_ready">Ready</string>
     <string name="status_running">Running…</string>
@@ -68,4 +85,91 @@
     <string name="script_running_toast">Script running — tap the icon to open the console, hold it to stop</string>
     <string name="exit_console">Close console</string>
     <string name="hide_console">Hide</string>
+
+    <!-- projects, scripts and versions -->
+    <string name="projects_title">Projects</string>
+    <string name="projects_subtitle">Group your scripts by game or task. Every time you save a script, the new version is kept next to the old ones.</string>
+    <string name="projects_empty">No projects yet. Create one, then add your scripts to it.</string>
+    <string name="projects_card_empty">No projects yet — keep your scripts and their versions here</string>
+    <string name="open_projects">Open</string>
+    <string name="new_project">+ New project</string>
+    <string name="new_project_option">New project</string>
+    <string name="project">Project</string>
+    <string name="project_name">Project name</string>
+    <string name="default_project">My scripts</string>
+    <string name="create">Create</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="more">More…</string>
+    <string name="save">Save</string>
+    <string name="code">Code</string>
+    <string name="note">Note</string>
+    <string name="yes_continue">Yes</string>
+    <string name="updated">updated</string>
+    <string name="hold_for_more">Hold a project to rename or delete it.</string>
+    <string name="rename_project">Rename project</string>
+    <string name="delete_project_q">Delete "%s"?</string>
+    <string name="new_script">+ New script</string>
+    <string name="scripts_empty">No scripts yet. Tap + New script and paste your code.</string>
+    <string name="script_name">Script name</string>
+    <string name="paste_code_here">Paste the script here</string>
+    <string name="note_optional">What changed (optional)</string>
+    <string name="code_empty">Nothing saved: the code is empty</string>
+    <string name="name_empty">The name cannot be empty</string>
+    <string name="saved_as">Saved: %s</string>
+    <string name="no_changes">No changes: same code as v%d</string>
+    <string name="rename_script">Rename script</string>
+    <string name="delete_script_q">Delete "%s"?</string>
+    <string name="play_short">Play</string>
+    <string name="play_script">Play %s</string>
+    <string name="play_version">Play v%d</string>
+    <string name="plays_version">Play uses v%d</string>
+    <string name="play_uses_pinned">Play uses v%d, which you chose. Tap another version to change it.</string>
+    <string name="play_uses_newest">Play uses the newest version.</string>
+    <string name="new_version">+ New version</string>
+    <string name="new_version_of">New version of %s</string>
+    <string name="new_version_hint">Paste the new code (or edit it below):</string>
+    <string name="badge_newest">newest</string>
+    <string name="badge_play">Play</string>
+    <string name="tap_version_for_more">Tap a version to view, copy, choose it for Play, add a note or delete it.</string>
+    <string name="pin">Use v%d for Play</string>
+    <string name="unpin">Play the newest version instead</string>
+    <string name="view_code">View code</string>
+    <string name="copy_code">Copy code</string>
+    <string name="copied">Copied to the clipboard</string>
+    <string name="edit_note">Note</string>
+    <string name="delete_version">Delete this version</string>
+    <string name="delete_version_q">Delete v%d?</string>
+    <string name="delete_version_text">Its code will be gone. The other versions stay.</string>
+    <string name="last_version">This is the only version: delete the script instead</string>
+    <string name="ready_to_run">Ready: %s is in the console. Open your app, tap the &gt;_ icon and press Run.</string>
+    <string name="replace_unsaved_q">Replace the console\'s script?</string>
+    <string name="replace_unsaved_text">The console has changes that are not saved (%s). Replace them with this version?</string>
+    <string name="save_to_project">Save to project</string>
+    <string name="same_name_hint">If the project already has a script with this name, this becomes its next version.</string>
+    <string name="saved_new_script">Saved as "%1$s" in %2$s</string>
+    <string name="saved_version_of">Saved as v%1$d of "%2$s" in %3$s</string>
+    <string name="already_saved">Already saved: "%1$s" v%2$d has the same code</string>
+    <string name="save_failed">Could not save: %s</string>
+
+    <plurals name="projects">
+        <item quantity="one">%d project</item>
+        <item quantity="other">%d projects</item>
+    </plurals>
+    <plurals name="scripts">
+        <item quantity="one">%d script</item>
+        <item quantity="other">%d scripts</item>
+    </plurals>
+    <plurals name="versions">
+        <item quantity="one">%d version</item>
+        <item quantity="other">%d versions</item>
+    </plurals>
+    <plurals name="delete_project_text">
+        <item quantity="one">Its %d script and all its versions will be gone.</item>
+        <item quantity="other">Its %d scripts and all their versions will be gone.</item>
+    </plurals>
+    <plurals name="delete_script_text">
+        <item quantity="one">Its %d version will be gone.</item>
+        <item quantity="other">All %d versions will be gone.</item>
+    </plurals>
 </resources>

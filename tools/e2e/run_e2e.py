@@ -4,6 +4,8 @@
 Drives the real UI over adb: grants the permissions, presses Start, opens the floating console,
 loads scripts into it (typed, and shared from "another app") and presses Run, then checks through
 logcat that a script can draw on the screen, read pixels, click and read text, and that Stop works.
+Finally it saves scripts in a project, runs them from the console's projects picker, saves a new
+version from the editor, and checks the in-app Projects screens.
 
     python3 tools/e2e/run_e2e.py path/to/app.apk
 
@@ -96,13 +98,18 @@ def ui_dump():
     return ""
 
 
-def node(xml, rid=None, text_re=None):
-    """Returns (attrs, centre) of the first node matching a resource id or a text pattern."""
+def node(xml, rid=None, text_re=None, desc_re=None):
+    """Returns (attrs, centre) of the first node matching a resource id, a text or a description.
+
+    [rid] is an id of this app ("btnRun") or a full one ("android:id/button1")."""
+    full_rid = None if rid is None else (rid if ":id/" in rid else f"{PKG}:id/{rid}")
     for m in re.finditer(r"<node ([^>]*?)/?>", xml):
         attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', m.group(1)))
-        if rid is not None and attrs.get("resource-id") != f"{PKG}:id/{rid}":
+        if full_rid is not None and attrs.get("resource-id") != full_rid:
             continue
         if text_re is not None and not re.search(text_re, html.unescape(attrs.get("text", "")), re.I):
+            continue
+        if desc_re is not None and not re.search(desc_re, html.unescape(attrs.get("content-desc", "")), re.I):
             continue
         b = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", attrs.get("bounds", ""))
         if not b:
@@ -182,7 +189,8 @@ class Console:
 
     def learn(self):
         xml = ui_dump()
-        for rid in ("editor", "btnRun", "btnStop", "btnPaste", "btnClear", "btnTab", "btnExit", "status"):
+        for rid in ("editor", "btnRun", "btnStop", "btnPaste", "btnClear", "btnTab", "btnExit", "status",
+                    "btnLibrary", "scriptTitle", "btnSave"):
             n = node(xml, rid=rid)
             if n:
                 self.pos[rid] = n[1]
@@ -270,6 +278,52 @@ def share_script(text):
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1.5)
     return True
+
+
+def share_to_project(text):
+    """Shares [text] to the app and saves it with the Save-to-project dialog's suggested names."""
+    assert all(32 <= ord(c) < 127 for c in text), "ASCII only"
+    sh(f"am start -W -n {PKG}/.MainActivity -a android.intent.action.SEND -t text/plain "
+       f"--es android.intent.extra.TEXT {shlex.quote(text)}")
+    time.sleep(1.5)
+    save = None
+    for _ in range(3):
+        save = node(ui_dump(), rid="importSaveButton")
+        if save:
+            break
+        time.sleep(2)
+    if not save:
+        log(f"no 'Save to project' button; focus: {focus_info()}")
+        return None
+    tap(*save[1])
+    time.sleep(1.5)
+    xml = ui_dump()
+    shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)]
+    log(f"save dialog shows: {shown[:12]}")
+    ok = node(xml, rid="android:id/button1")
+    if not ok:
+        return None
+    tap(*ok[1])
+    time.sleep(1.2)
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(1.5)
+    return shown
+
+
+def picker_tap(text_re=None, desc_re=None, seconds=6):
+    """Taps a row or button in the console's projects picker; returns False if it is not there."""
+    found = wait_for(lambda: node(ui_dump(), text_re=text_re, desc_re=desc_re), seconds, every=1)
+    if not found:
+        shown = [html.unescape(t) for t in re.findall(r'(?:text|content-desc)="([^"]+)"', ui_dump())]
+        log(f"picker: nothing matches {text_re or desc_re}; showing {shown[:20]}")
+        return False
+    tap(*found[1])
+    time.sleep(1.2)
+    return True
+
+
+def screen_texts():
+    return [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
 
 
 def press_run(con, bubble):
@@ -483,6 +537,95 @@ def main():
         time.sleep(1.5)
         check("console stays open to show the error", find_console() is not None)
         screenshot("08-error")
+
+    # --- projects: save, run from the console's picker, new version, in-app screens -----------------
+    close_console(bubble)
+    shown = share_to_project('print("LIB-ONE");')
+    check("Save to project suggests a new project and a script name",
+          bool(shown and "My scripts" in shown and "Script 1" in shown), str(shown))
+    if open_console(bubble):
+        time.sleep(1)
+        # After the failed script above the console opens on its log, which does not take focus
+        # (so the accessibility tree does not show it): switch to the editor first.
+        if not node(ui_dump(), rid="btnLibrary"):
+            con.tap("btnTab")
+            time.sleep(1)
+        con.learn()
+        check("console shows Projects and Save", all(k in con.pos for k in ("btnLibrary", "btnSave", "scriptTitle")), str(con.pos))
+        con.tap("btnLibrary")
+        time.sleep(1.2)
+        check("picker lists the saved project", picker_tap(text_re=r"^My scripts$"))
+        wait_for(touch_service_bound, 15)
+        adb("logcat", "-c")
+        if check("picker shows the script with a Run button", picker_tap(desc_re=r"^Run Script 1$")):
+            out = wait_log("LIB-ONE", 25)
+            check("Run in the picker runs the saved script", "LIB-ONE" in out, out[-300:])
+            check("the log names the project script and version", "My scripts › Script 1 · v1" in out, out[-300:])
+        time.sleep(4)
+
+        # Edit in the console and save a second version.
+        open_console(bubble)
+        time.sleep(1)
+        if find_console() is not None:
+            # The console reopened on its log; Clear also switches back to the editor.
+            con.tap("btnClear")
+            time.sleep(0.5)
+            con.tap("editor")
+            time.sleep(1)
+            type_text('print("LIB-TWO");')
+            time.sleep(1)
+            title = node(ui_dump(), rid="scriptTitle")
+            check("title marks the script as edited", bool(title and "edited" in title[0].get("text", "")),
+                  title[0].get("text") if title else "missing")
+            con.tap("btnSave")
+            time.sleep(1.2)
+            xml = ui_dump()
+            title = node(xml, rid="scriptTitle")
+            status = node(xml, rid="status")
+            check("Save adds version 2", bool(title and html.unescape(title[0].get("text", "")) == "My scripts › Script 1 · v2"),
+                  f"title {title[0].get('text') if title else None}, status {status[0].get('text') if status else None}")
+            press_run(con, bubble)
+            out = wait_log("LIB-TWO", 25)
+            check("the new version runs", "LIB-TWO" in out and "· v2" in out, out[-300:])
+            time.sleep(4)
+
+            # Back to version 1 from the picker's version list.
+            open_console(bubble)
+            time.sleep(1)
+            con.tap("btnLibrary")
+            time.sleep(1.2)
+            if picker_tap(text_re=r"^Script 1$"):
+                wait_for(touch_service_bound, 15)
+                adb("logcat", "-c")
+                if check("version list offers v1", picker_tap(desc_re=r"^Run v1$")):
+                    out = wait_log("LIB-ONE", 25)
+                    check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out, out[-300:])
+            screenshot("09-projects-console")
+            time.sleep(4)
+        close_console(bubble)
+
+    # The in-app Projects screens show the same project, script and versions.
+    xml = main_screen()
+    projects = node(xml, rid="projectsButton")
+    if projects is None:
+        sh("input swipe 540 1700 540 900 300")
+        time.sleep(1)
+        projects = node(ui_dump(), rid="projectsButton")
+    if check("main screen has Projects", projects is not None):
+        tap(*projects[1])
+        time.sleep(1.5)
+        texts = screen_texts()
+        check("Projects screen lists the project", "My scripts" in texts, str(texts[:15]))
+        if picker_tap(text_re=r"^My scripts$"):
+            texts = screen_texts()
+            check("project screen lists the script", "Script 1" in texts, str(texts[:15]))
+            if picker_tap(text_re=r"^Script 1$"):
+                texts = screen_texts()
+                screenshot("10-projects-app")
+                check("script screen lists both versions", any(t.startswith("v2") for t in texts) and any(t.startswith("v1") for t in texts), str(texts[:20]))
+                check("script screen offers Play", any(t.startswith("▶ Play v") for t in texts), str(texts[:20]))
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
 
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])

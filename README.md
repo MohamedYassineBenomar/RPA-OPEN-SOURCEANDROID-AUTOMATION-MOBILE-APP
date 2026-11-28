@@ -56,17 +56,50 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
 - **Log** shows `print()` output and errors, with line and column. If a script fails, the console
   reopens on the log.
 - **✕** (tap twice) closes the console and ends screen sharing.
+- **Projects** (second row) opens the projects picker; the name next to it shows which saved
+  script is in the editor, marked *edited* when it has unsaved changes. **Save** keeps the editor
+  as the script's next version. See [Projects and versions](#projects-and-versions).
 
 Drag the floating icon somewhere your script does not look: it is part of the screen, so a script
 reading pixels under it sees the icon, not the app. (Taps are fine — the icon steps aside for a
 script's tap.) While a script runs the screen is kept awake.
 
+### Projects and versions
+
+Keep your scripts in **projects** (one per game or task). Each script keeps every **version** you
+save, numbered v1, v2, v3…; a saved version never changes, so you can always go back.
+
+**In the app** — tap **Projects** on the main screen:
+
+- **+ New project**, then **+ New script**: name it and paste the code (the clipboard is filled in).
+- Open a script to see its versions. **+ New version** saves new code, with an optional note.
+  Tap a version to view or copy its code, add a note, delete it, or choose it for Play.
+- **▶ Play** puts the script into the console (starting the console if needed) and steps back:
+  open your game, tap the floating icon and press **Run**. Play uses the newest version unless you
+  chose another one.
+- Hold a project or script to rename or delete it.
+- A script shared to the app can be saved straight into a project with **Save to project**; if
+  the project already has a script with the same name, it becomes that script's next version.
+
+**In the console**, without leaving your game — tap **Projects**:
+
+- **Recently run** scripts are at the top; tap **▶ Run** on any script or version to load it and
+  run it at once.
+- Tap a project, then a script, to see its versions; tap a version to open it in the editor.
+- Change the script in the editor and tap **Save** to add a new version. A script that is not in
+  a project yet: tap **Save**, pick a project, type a name and tap **Save here**.
+- Loading another script never silently throws away unsaved changes: the first tap warns, a
+  second tap replaces them.
+
+Scripts are stored on the phone only, inside the app. Uninstalling the app deletes them; updating
+it keeps them.
+
 ### Script speed
 
 Scripts written for Macrorify often measure time by counting loop rounds, so they depend on how
 long a round takes there. The interpreter here is several times faster, so by default each look at
-the live screen (`Color.get`, `Color.getAll`, a text read) is paced to take about 25 ms, roughly
-what a screenshot costs in Macrorify. Choose **Maximum** on the main screen to remove that pacing
+the live screen (`Color.get`, `Color.getAll`, `getColors`) is paced to take about 25 ms, roughly
+what a screenshot costs in Macrorify. Text reads are not paced. Choose **Maximum** on the main screen to remove that pacing
 for scripts written for this app. Reads from a `Cache.screen()` snapshot are never paced.
 
 ### If something does not work
@@ -129,6 +162,7 @@ resolution.
 
 ```
 ./gradlew :engine:test          # interpreter tests (plain JVM)
+./gradlew :app:testReleaseUnitTest  # script library tests (plain JVM)
 ./gradlew :app:assembleRelease  # APK in app/build/outputs/apk/release/
 ```
 

@@ -45,6 +45,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".LibraryActivity"
+            android:exported="false"
+            android:label="@string/projects_title" />
+
         <service
             android:name=".ConsoleService"
             android:exported="false"
