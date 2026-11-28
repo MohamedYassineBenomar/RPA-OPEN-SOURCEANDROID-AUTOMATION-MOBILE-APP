@@ -286,15 +286,30 @@ def main():
     log(adb("install", "-r", "-g", apk, timeout=300).strip())
     sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
     sh(f"appops set {PKG} PROJECT_MEDIA allow")
-    sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.TouchService")
-    sh("settings put secure accessibility_enabled 1")
     sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
     adb("logcat", "-c")
 
     log(sh(f"am start -W -n {PKG}/.MainActivity").strip().replace("\n", " | "))
     time.sleep(2.5)
-    check("touch service is bound", bool(wait_for(touch_service_bound, 20)))
-    thumbnail(screenshot("01-main"), "main", width=230)
+    screenshot("01-main-before-setup")
+
+    # Switch the touch service on the way the Settings screen would. Android 13+ treats that as a
+    # "restricted setting" for apps that did not come from a store, hence the app-op first.
+    service = f"{PKG}/{PKG}.TouchService"
+    sh(f"appops set {PKG} ACCESS_RESTRICTED_SETTINGS allow")
+    sh(f"settings put secure enabled_accessibility_services {service}")
+    sh("settings put secure accessibility_enabled 1")
+    if not wait_for(touch_service_bound, 20):
+        log("touch service not bound; setting is now: " + sh("settings get secure enabled_accessibility_services").strip())
+        log("accessibility state:\n" + "\n".join(sh("dumpsys accessibility").splitlines()[:45]))
+        log("related log lines:\n" + "\n".join(
+            l for l in adb("logcat", "-d", "-v", "brief").splitlines()
+            if re.search(r"ccessibility|EnhancedConfirmation|restricted", l))[-3500:])
+    check("touch service is bound", touch_service_bound())
+    # Bring the main screen to the front again so that it shows the new state.
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(1.5)
+    screenshot("01-main")
 
     xml = ui_dump()
     play = node(xml, rid="playButton")
@@ -357,6 +372,11 @@ def main():
     type_text(TYPED_SCRIPT)
     time.sleep(1)
     thumbnail(screenshot("04-typed"), "typed", width=230, crop=(0, 0, 1080, 1500) if console else None)
+    try:
+        r, g, b = pixel(os.path.join(OUT, "04-typed.png"), console[0] + 300, console[1] + 60)
+        check("console is visible in screen captures", (r, g, b) != (0, 0, 0), str((r, g, b)))
+    except Exception as e:
+        check("console is visible in screen captures", False, repr(e))
     ed = node(ui_dump(), rid="editor")
     log("editor node after typing: " + (str({k: ed[0].get(k) for k in ("text", "focused", "password", "hint")}) if ed else "missing"))
     press_run(con, bubble)

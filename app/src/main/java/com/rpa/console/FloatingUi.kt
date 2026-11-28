@@ -310,6 +310,13 @@ class FloatingUi(private val service: ConsoleService) {
         editor.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         editor.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         editor.typeface = Typeface.MONOSPACE
+        // The editor uses the "visible password" input type only to switch off auto-correct. Since
+        // Android 15 the system hides password fields from screen sharing, which would black out
+        // the whole console in the capture, so say explicitly that a script is not a secret.
+        if (Build.VERSION.SDK_INT >= 35) {
+            v.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
+            editor.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
+        }
         editor.setText(ScriptStore.load(service))
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
