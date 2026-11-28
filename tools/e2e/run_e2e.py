@@ -314,19 +314,20 @@ def share_to_project(text):
 
 def picker_tap(text_re=None, desc_re=None, seconds=6, fallback=None):
     """Taps a row or button found in the accessibility tree. If the tree does not show it, taps
-    [fallback] (x, y) instead when given, and says so. Returns False when nothing was tapped."""
+    [fallback] (x, y) instead when given, and says so. Returns where it tapped, or None."""
     found = wait_for(lambda: node(ui_dump(), text_re=text_re, desc_re=desc_re), seconds, every=1)
     if found:
-        tap(*found[1])
+        at = found[1]
     else:
         shown = [html.unescape(t) for t in re.findall(r'(?:text|content-desc)="([^"]+)"', ui_dump())]
         log(f"tree has no {text_re or desc_re}; showing {shown[:12]}; focus: {focus_info()}")
         if fallback is None:
-            return False
+            return None
         log(f"tapping its place in the list instead: {fallback}")
-        tap(*fallback)
+        at = fallback
+    tap(*at)
     time.sleep(1.2)
-    return True
+    return at
 
 
 def density():
@@ -602,7 +603,13 @@ def main():
             wait_for(touch_service_bound, 15)
             time.sleep(1)
             adb("logcat", "-c")
-            picker_tap(desc_re=r"^Run Script 1$", fallback=picker.script_run(0))
+            # The editor still holds the broken script from above, which is in no project: the first
+            # tap only warns that it would be replaced; a second tap replaces it and runs.
+            at = picker_tap(desc_re=r"^Run Script 1$", fallback=picker.script_run(0))
+            time.sleep(1.5)
+            check("the first Run keeps unsaved editor text and warns", "▶ Run" not in script_log(), script_log()[-200:])
+            if at:
+                tap(*at)
             out = wait_log("LIB-ONE", 25)
             check("Run in the picker runs the saved script", "LIB-ONE" in out, out[-300:])
             check("the log names the project script and version", "My scripts › Script 1 · v1" in out, out[-300:])
