@@ -83,6 +83,7 @@ class ConsoleService : Service() {
         overlays = OverlayManager(this)
         ui = FloatingUi(this).also { it.show() }
         isRunning = true
+        instance = this
         ocr.warmUp()
         if (TouchService.instance == null) {
             ui?.appendLog("Note: Touch control is off, so click() and swipe() will not work until you switch it on in the RPA Console app.")
@@ -154,6 +155,7 @@ class ConsoleService : Service() {
         interp = rt
         stopRequested = false
         emit("▶ Run")
+        Log.i(TAG, "running a script of ${source.length} characters")
         screen.onScriptStarting()
         updateNotification(true)
 
@@ -244,6 +246,7 @@ class ConsoleService : Service() {
 
     private fun shutdown() {
         isRunning = false
+        if (instance === this) instance = null
         stopScript()
         ui?.destroy()
         ui = null
@@ -289,6 +292,15 @@ class ConsoleService : Service() {
         @Volatile
         var isRunning = false
             private set
+
+        @Volatile
+        private var instance: ConsoleService? = null
+
+        /** Puts [text] into the console's editor; when the console is not running it is just saved. */
+        fun loadScript(context: Context, text: String) {
+            val service = instance
+            if (service?.ui != null) service.ui?.setScript(text) else ScriptStore.save(context, text)
+        }
 
         fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
             Intent(context, ConsoleService::class.java).putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data)

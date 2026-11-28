@@ -39,7 +39,7 @@ class OcrEngine {
             try {
                 val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
                 blank.eraseColor(0xFFFFFFFF.toInt())
-                recognize(blank, 0, 0, 1.0)
+                recognize(blank, 0, 0, 1.0, WARM_UP_TIMEOUT_S)
             } catch (t: Throwable) {
                 Log.w(TAG, "text recognition warm-up failed", t)
             }
@@ -51,7 +51,9 @@ class OcrEngine {
      * Returned boxes are in screen coordinates. Returns null when recognition could not run.
      * Must not be called on the main thread.
      */
-    fun recognize(bitmap: Bitmap, left: Int, top: Int, scale: Double): List<OcrBlock>? {
+    fun recognize(
+        bitmap: Bitmap, left: Int, top: Int, scale: Double, timeoutSeconds: Long = TIMEOUT_S,
+    ): List<OcrBlock>? {
         // The recogniser needs at least 32x32 px and works best with letters 16 px or taller,
         // so small regions are enlarged; the script may ask for more with TParam.scale().
         var factor = if (scale > 0) scale else 1.0
@@ -67,7 +69,7 @@ class OcrEngine {
         val sx = bitmap.width.toDouble() / input.width
         val sy = bitmap.height.toDouble() / input.height
         val result = try {
-            Tasks.await(client().process(InputImage.fromBitmap(input, 0)), 15, TimeUnit.SECONDS)
+            Tasks.await(client().process(InputImage.fromBitmap(input, 0)), timeoutSeconds, TimeUnit.SECONDS)
         } catch (e: InterruptedException) {
             throw StopSignal()
         } catch (e: ExecutionException) {
@@ -113,5 +115,9 @@ class OcrEngine {
     private companion object {
         const val TAG = "RpaOcr"
         const val MIN_SIDE = 96
+        const val TIMEOUT_S = 20L
+
+        /** The first read loads the model, which can take a while on a slow or busy device. */
+        const val WARM_UP_TIMEOUT_S = 120L
     }
 }

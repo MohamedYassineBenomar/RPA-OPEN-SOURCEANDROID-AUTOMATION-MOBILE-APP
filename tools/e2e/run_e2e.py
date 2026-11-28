@@ -2,8 +2,8 @@
 """End-to-end check of a built APK on a connected emulator or device.
 
 Drives the real UI over adb: grants the permissions, presses Start, opens the floating console,
-types scripts into it and presses Run, then checks through logcat that a script can draw on the
-screen, read pixels, click and read text, and that Stop works.
+loads scripts into it (typed, and shared from "another app") and presses Run, then checks through
+logcat that a script can draw on the screen, read pixels, click and read text, and that Stop works.
 
     python3 tools/e2e/run_e2e.py path/to/app.apk
 
@@ -52,7 +52,7 @@ def screenshot(name):
     return path
 
 
-def thumbnail(path, name, width=300):
+def thumbnail(path, name, width=240, crop=None):
     """Prints a small JPEG of a screenshot as base64 so it can be read straight from the job log."""
     if os.environ.get("E2E_THUMBS", "1") != "1":
         return
@@ -60,9 +60,11 @@ def thumbnail(path, name, width=300):
         from PIL import Image
         import io
         img = Image.open(path).convert("RGB")
+        if crop:
+            img = img.crop(crop)
         img = img.resize((width, int(img.height * width / img.width)))
         buf = io.BytesIO()
-        img.save(buf, "JPEG", quality=38)
+        img.save(buf, "JPEG", quality=30)
         data = base64.b64encode(buf.getvalue()).decode()
         for i in range(0, len(data), 3000):
             print(f"THUMB|{name}|{i // 3000:03d}|{data[i:i + 3000]}", flush=True)
@@ -83,10 +85,12 @@ def tap(x, y):
 def ui_dump():
     """Accessibility tree of the focused window (note: this briefly suspends accessibility services)."""
     for _ in range(4):
-        sh("uiautomator dump /sdcard/e2e-ui.xml")
+        sh("rm -f /sdcard/e2e-ui.xml")
+        out = sh("uiautomator dump /sdcard/e2e-ui.xml")
         xml = sh("cat /sdcard/e2e-ui.xml")
         if "<hierarchy" in xml:
             return xml
+        log("ui dump failed: " + out.strip()[:200])
         time.sleep(1.5)
     return ""
 
@@ -204,42 +208,45 @@ def close_console(bubble):
         wait_for(lambda: not find_console(), 6)
 
 
-def enter_script(con, text):
-    """Replaces the editor content with [text]; returns True when the editor shows exactly that."""
-    for attempt in range(3):
-        if "editor" not in con.pos:
-            con.learn()
-        current = con.editor_text()
-        if current is None:
-            # The log tab is showing; switch back to the script tab.
-            con.tap("btnTab")
-            time.sleep(1)
-            con.learn()
-            current = con.editor_text()
-        if current and current != "Paste your script here, then press Run":
-            con.tap("btnClear")
-            time.sleep(0.7)
-        con.tap("editor")
-        time.sleep(1)
-        type_text(text)
-        time.sleep(1)
-        got = con.editor_text()
-        if got == text:
-            return True
-        log(f"typed text differs (attempt {attempt + 1}): got {got!r}")
-        # After an Undo-able clear the button says Undo for a few seconds; wait it out.
-        time.sleep(7)
-    return False
+def focus_info():
+    return " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines())
 
 
-def run_and_wait(con, marker, seconds):
-    """Presses Run and waits until [marker] or an error line shows up in the script log."""
-    adb("logcat", "-c")
-    # ui_dump() suspended the touch service for a moment; let it reconnect before running.
+def share_script(text):
+    """Sends [text] to the app the way "Share" from another app does, and accepts it there."""
+    assert all(32 <= ord(c) < 127 for c in text), "ASCII only"
+    out = sh(f"am start -W -n {PKG}/.MainActivity -a android.intent.action.SEND -t text/plain "
+             f"--es android.intent.extra.TEXT {shlex.quote(text)}")
+    if "Error" in out:
+        log("share failed: " + out.strip()[:300])
+        return False
+    time.sleep(1.5)
+    load = node(ui_dump(), rid="importLoadButton")
+    if not load:
+        log("no 'Load into console' button after sharing")
+        return False
+    tap(*load[1])
+    time.sleep(1)
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(1.5)
+    return True
+
+
+def press_run(con, bubble):
+    """Opens the console if needed and presses Run on a clean script log."""
+    open_console(bubble)
+    time.sleep(1)
+    # ui_dump() suspends the touch service for a moment; let it reconnect before a script needs it.
     wait_for(touch_service_bound, 15)
     time.sleep(1.5)
+    adb("logcat", "-c")
     con.tap("btnRun")
-    return wait_for(lambda: (marker in script_log() or "✗" in script_log()) and script_log(), seconds)
+
+
+def wait_log(marker, seconds):
+    """Waits until [marker], or a script error, shows up in the script log; returns the log."""
+    wait_for(lambda: marker in script_log() or "✗" in script_log(), seconds)
+    return script_log()
 
 
 MAIN_SCRIPT = (
@@ -255,10 +262,12 @@ MAIN_SCRIPT = (
     'Cache.screen();var d=Color.get(Point(204,704));Cache.screenOff();print("CACHE:"+d.green());'
     't.setText("BYE");t.setBackgroundColor(Color("#00C000"));t.show();wait(1200);'
     'var e=Color.get(Point(204,704));print("BG2:"+e.red()+","+e.green()+","+e.blue());'
+    'var s=Stopwatch(true);var n=0;while(n<20){Color.get(Point(5,5));n=n+1;}print("READS:"+s.elapsed());'
     'wait(1500);print("DONE");'
 )
 LOOP_SCRIPT = 'var k=0;while(true){k=k+1;print("TICK"+k);wait(300);}'
 BAD_SCRIPT = 'var x=(1+;'
+TYPED_SCRIPT = 'print("typed "+6*7);'
 
 
 def main():
@@ -302,11 +311,11 @@ def main():
         bubble = find_bubble()
         if bubble:
             break
-        focus = sh("dumpsys window | grep -E 'mCurrentFocus'")
+        focus = focus_info()
         if "MediaProjection" in focus or "systemui" in focus.lower():
             d = ui_dump()
             btn = node(d, text_re=r"^(start now|start|share screen|share|allow|next)$")
-            log(f"consent dialog showing ({focus.strip()}); pressing {btn[0].get('text') if btn else 'nothing found'}")
+            log(f"consent dialog showing ({focus}); pressing {btn[0].get('text') if btn else 'nothing found'}")
             if btn:
                 tap(*btn[1])
     if not check("floating icon appears after Start", bubble is not None, str(overlay_windows())):
@@ -314,37 +323,53 @@ def main():
         return
     log(f"icon at {bubble}")
     time.sleep(1.5)
-    thumbnail(screenshot("02-bubble"), "bubble")
+    screenshot("02-bubble")
 
     con = Console()
     if not check("tapping the icon opens the console", open_console(bubble), str(overlay_windows())):
         thumbnail(screenshot("03-no-console"), "no-console")
         return
+    console = find_console()
     con.learn()
     check("console shows editor and Run/Stop", all(k in con.pos for k in ("editor", "btnRun", "btnStop", "btnClear", "btnTab")), str(con.pos))
-    thumbnail(screenshot("03-console"), "console")
+    screenshot("03-console")
 
     close_console(bubble)
     check("tapping the icon again closes the console", find_console() is None)
-    open_console(bubble)
 
-    # --- a script that draws, reads pixels, clicks and reads text ---------------------------------
+    # --- typing a script into the editor ------------------------------------------------------------
+    open_console(bubble)
+    time.sleep(1)
+    log("focus with console open: " + focus_info())
+    con.tap("editor")
+    time.sleep(1.5)
+    log("focus after tapping the editor: " + focus_info())
+    type_text(TYPED_SCRIPT)
+    time.sleep(1)
+    thumbnail(screenshot("04-typed"), "typed", crop=console)
+    ed = node(ui_dump(), rid="editor")
+    log("editor node after typing: " + (str({k: ed[0].get(k) for k in ("text", "focused", "password", "hint")}) if ed else "missing"))
+    press_run(con, bubble)
+    out = wait_log("typed 42", 20)
+    check("a script typed into the editor runs", "typed 42" in out, out[-300:])
+    time.sleep(3.5)
+    check("console comes back with the result of a short script", find_console() is not None)
+    thumbnail(screenshot("05-result"), "result", crop=console)
+    close_console(bubble)
+
+    # --- a shared script that draws, reads pixels, clicks and reads text ----------------------------
     size = re.search(r"(\d+)x(\d+)", sh("wm size"))
-    if check("main script typed into the editor", enter_script(con, MAIN_SCRIPT)):
-        thumbnail(screenshot("04-script-typed"), "typed")
-        adb("logcat", "-c")
-        wait_for(touch_service_bound, 15)
-        time.sleep(1.5)
-        con.tap("btnRun")
-        time.sleep(2.0)
-        shot = screenshot("05-running")
+    if check("script shared from another app is accepted", share_script(MAIN_SCRIPT)):
+        press_run(con, bubble)
+        time.sleep(2.2)
+        shot = screenshot("06-running")
         thumbnail(shot, "running")
         check("console folds away when the script starts", find_console() is None)
         try:
             check("on-screen text is drawn where the script asked", pixel(shot, 204, 704) == (255, 128, 0), str(pixel(shot, 204, 704)))
         except Exception as e:
             check("on-screen text is drawn where the script asked", False, repr(e))
-        out = wait_for(lambda: ("DONE" in script_log() or "✗" in script_log()) and script_log(), 60) or script_log()
+        out = wait_log("DONE", 90)
         log("script log:\n" + out)
         check("script ran to the end", "DONE" in out)
         check("screen size", f"SIZE:{size.group(1)}x{size.group(2)}" in out)
@@ -357,46 +382,48 @@ def main():
         check("readAsNumber with a digit whitelist", "NUM:42" in out)
         check("Cache.screen() reads work", "CACHE:128" in out)
         check("updating the on-screen text changes the screen", "BG2:0,192,0" in out)
+        reads = re.search(r"READS:(\d+)", out)
+        check("screen reads are paced like Macrorify by default", bool(reads and 400 <= int(reads.group(1)) <= 1500), reads.group(1) if reads else "none")
         check("script reported as finished", "✓" in out)
-    time.sleep(1.5)
+        time.sleep(1.5)
 
-    # --- Stop button ------------------------------------------------------------------------------
-    open_console(bubble)
-    time.sleep(1)
-    if check("loop script typed into the editor", enter_script(con, LOOP_SCRIPT)):
-        out = run_and_wait(con, "TICK3", 20) or script_log()
+    # --- Stop button, then holding the icon ---------------------------------------------------------
+    close_console(bubble)
+    if check("loop script shared", share_script(LOOP_SCRIPT)):
+        press_run(con, bubble)
+        out = wait_log("TICK3", 20)
         check("endless script is running", "TICK3" in out)
         open_console(bubble)
         time.sleep(1)
-        thumbnail(screenshot("06-running-console"), "running-console")
+        thumbnail(screenshot("07-running-console"), "running-console", crop=console)
         con.tap("btnStop")
-        out = wait_for(lambda: "■" in script_log() and script_log(), 10) or script_log()
+        wait_for(lambda: "■" in script_log(), 10)
+        out = script_log()
         check("Stop button stops the script", "■" in out, out[-200:])
         ticks = len(re.findall(r"TICK", script_log()))
         time.sleep(1.5)
         check("no output after Stop", len(re.findall(r"TICK", script_log())) == ticks)
         close_console(bubble)
 
-        # --- holding the icon ---------------------------------------------------------------------
-        open_console(bubble)
-        time.sleep(1)
-        out = run_and_wait(con, "TICK3", 20) or script_log()
+        press_run(con, bubble)
+        out = wait_log("TICK3", 20)
         check("endless script is running again", "TICK3" in out)
         bx, by = centre(bubble)
         sh(f"input swipe {bx} {by} {bx} {by} 1300")
-        out = wait_for(lambda: "■" in script_log() and script_log(), 10) or script_log()
+        wait_for(lambda: "■" in script_log(), 10)
+        out = script_log()
         check("holding the icon stops the script", "■" in out, out[-200:])
+        time.sleep(1)
 
-    # --- a script with a mistake ------------------------------------------------------------------
+    # --- a script with a mistake --------------------------------------------------------------------
     close_console(bubble)
-    open_console(bubble)
-    time.sleep(1)
-    if check("broken script typed into the editor", enter_script(con, BAD_SCRIPT)):
-        out = run_and_wait(con, "DONE", 15) or script_log()
+    if check("broken script shared", share_script(BAD_SCRIPT)):
+        press_run(con, bubble)
+        out = wait_log("DONE", 15)
         check("syntax error is reported with its position", "✗" in out and "line 1" in out, out[-300:])
         time.sleep(1.5)
         check("console stays open to show the error", find_console() is not None)
-        thumbnail(screenshot("07-error"), "error")
+        thumbnail(screenshot("08-error"), "error", crop=console)
 
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])

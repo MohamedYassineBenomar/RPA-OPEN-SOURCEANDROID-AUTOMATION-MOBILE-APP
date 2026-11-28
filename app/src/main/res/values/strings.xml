@@ -21,6 +21,12 @@
     <string name="stop">Stop console</string>
     <string name="play_hint">Android will ask to share your screen: choose the entire screen. Scripts read pixel colours from it; nothing is recorded or sent anywhere.</string>
     <string name="running_hint">The console is running. Tap the floating  &gt;_  icon to open it, paste a script and press Run.</string>
+    <string name="import_label">Load as script</string>
+    <string name="import_title">Script received</string>
+    <string name="import_load">Load into console</string>
+    <string name="import_discard">Discard</string>
+    <string name="import_loaded">Script loaded — open the console and press Run</string>
+    <string name="import_failed">Could not read the shared text</string>
     <string name="speed_title">Script speed</string>
     <string name="speed_compat">Like Macrorify</string>
     <string name="speed_max">Maximum</string>

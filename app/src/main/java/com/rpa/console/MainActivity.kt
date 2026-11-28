@@ -35,11 +35,32 @@ class MainActivity : Activity() {
     private lateinit var speedCompat: Button
     private lateinit var speedMax: Button
     private lateinit var speedText: TextView
+    private lateinit var importCard: View
+    private lateinit var importText: TextView
     private val main = Handler(Looper.getMainLooper())
+
+    /** Text another app shared with us, waiting for the user to accept it as the script. */
+    private var received: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        importCard = findViewById(R.id.importCard)
+        importText = findViewById(R.id.importText)
+        findViewById<Button>(R.id.importLoadButton).setOnClickListener {
+            received?.let {
+                ConsoleService.loadScript(this, it)
+                Toast.makeText(this, R.string.import_loaded, Toast.LENGTH_LONG).show()
+            }
+            received = null
+            refresh()
+        }
+        findViewById<Button>(R.id.importDiscardButton).setOnClickListener {
+            received = null
+            refresh()
+        }
+        received = savedInstanceState?.getString(STATE_RECEIVED)
+        if (savedInstanceState == null) takeSharedText(intent)
         overlayState = findViewById(R.id.overlayState)
         touchState = findViewById(R.id.touchState)
         notifyState = findViewById(R.id.notifyState)
@@ -83,6 +104,51 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeSharedText(intent)
+        refresh()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Large scripts would not fit in saved state; the share can simply be repeated.
+        received?.takeIf { it.length < 100_000 }?.let { outState.putString(STATE_RECEIVED, it) }
+    }
+
+    /** Picks up text sent with "Share" or a text file opened with this app. */
+    private fun takeSharedText(intent: Intent?) {
+        if (intent == null) return
+        val text: String? = try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                    ?: readText(
+                        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                        else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                    )
+                Intent.ACTION_VIEW -> readText(intent.data)
+                else -> return
+            }
+        } catch (e: Exception) {
+            null
+        }
+        if (text.isNullOrBlank()) {
+            Toast.makeText(this, R.string.import_failed, Toast.LENGTH_LONG).show()
+        } else {
+            received = text
+        }
+    }
+
+    private fun readText(uri: Uri?): String? {
+        if (uri == null) return null
+        contentResolver.openInputStream(uri)?.use { input ->
+            val bytes = input.readBytes()
+            if (bytes.size > MAX_IMPORT_BYTES) return null
+            return String(bytes, Charsets.UTF_8)
+        }
+        return null
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
@@ -116,6 +182,12 @@ class MainActivity : Activity() {
         overlayButton.visibility = if (overlay) View.GONE else View.VISIBLE
         notifyButton.visibility = if (notify) View.GONE else View.VISIBLE
         if (Build.VERSION.SDK_INT >= 33) touchHint.visibility = if (touch) View.GONE else View.VISIBLE
+
+        val shared = received
+        importCard.visibility = if (shared == null) View.GONE else View.VISIBLE
+        if (shared != null) {
+            importText.text = "${shared.length} characters\n" + shared.take(300).replace('\n', ' ')
+        }
 
         val paced = AppSettings.captureMs(this) > 0
         speedCompat.setBackgroundResource(if (paced) R.drawable.btn_selected else R.drawable.btn_secondary)
@@ -179,5 +251,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_CAPTURE = 1
         const val REQUEST_NOTIFY = 2
+        const val STATE_RECEIVED = "received"
+        const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
     }
 }

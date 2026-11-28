@@ -302,7 +302,7 @@ class FloatingUi(private val service: ConsoleService) {
         editor.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         editor.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
         editor.typeface = Typeface.MONOSPACE
-        editor.setText(prefs.getString(KEY_SCRIPT, ""))
+        editor.setText(ScriptStore.load(service))
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -338,7 +338,19 @@ class FloatingUi(private val service: ConsoleService) {
     private fun saveScript() {
         if (root == null) return
         main.removeCallbacks(saveLater)
-        prefs.edit().putString(KEY_SCRIPT, editor.text.toString()).apply()
+        ScriptStore.save(service, editor.text.toString())
+    }
+
+    /** Replaces the editor content, e.g. with a script shared to the app from elsewhere. */
+    fun setScript(text: String) {
+        ScriptStore.save(service, text)
+        if (root != null) {
+            editor.setText(text)
+            main.removeCallbacks(saveLater)
+            cleared = null
+            btnClear.setText(R.string.clear)
+        }
+        if (showingLog) setTab(false)
     }
 
     fun showConsole() {
@@ -627,7 +639,7 @@ class FloatingUi(private val service: ConsoleService) {
 
     fun destroy() {
         main.removeCallbacksAndMessages(null)
-        if (root != null) prefs.edit().putString(KEY_SCRIPT, editor.text.toString()).apply()
+        if (root != null) ScriptStore.save(service, editor.text.toString())
         if (consoleShown) {
             try {
                 wm.removeViewImmediate(root)
@@ -646,7 +658,6 @@ class FloatingUi(private val service: ConsoleService) {
 
     private companion object {
         const val TAG = "RpaUi"
-        const val KEY_SCRIPT = "script"
         const val KEY_BUBBLE_X = "bubble_x"
         const val KEY_BUBBLE_Y = "bubble_y"
         const val LONG_PRESS_MS = 650L
