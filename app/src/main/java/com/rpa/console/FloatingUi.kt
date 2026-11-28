@@ -832,7 +832,9 @@ class FloatingUi(private val service: ConsoleService) {
         noteRow("Tap a version to open it in the editor. ▶ runs it. Save in the editor adds a new version.")
     }
 
-    // Rows of the projects picker, built in code: they are few and change with every visit.
+    // Rows of the projects picker, built in code: they are few and change with every visit. Rows
+    // have fixed heights (section 30 dp, header 44 dp, item 52 dp, each item and header followed by
+    // a 1 px line), which keeps the list steady and lets the emulator test find rows by position.
 
     private fun pickerText(text: CharSequence, sizeSp: Float, color: Int, bold: Boolean = false) = TextView(themed).apply {
         this.text = text
@@ -856,7 +858,9 @@ class FloatingUi(private val service: ConsoleService) {
 
     private fun sectionRow(text: String) {
         libraryList.addView(pickerText(text.uppercase(), 11f, R.color.text_dim, bold = true).apply {
-            setPadding(dp(12), dp(10), dp(12), dp(4))
+            gravity = Gravity.BOTTOM or Gravity.START
+            setPadding(dp(12), 0, dp(12), dp(5))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30))
         })
     }
 
@@ -871,10 +875,12 @@ class FloatingUi(private val service: ConsoleService) {
         val row = LinearLayout(themed).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
         }
         row.addView(pickerText(back, 13f, R.color.blue).apply {
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(12), 0, dp(12), 0)
             selectable(this)
             setOnClickListener { onBack() }
         })
@@ -891,12 +897,13 @@ class FloatingUi(private val service: ConsoleService) {
         val row = LinearLayout(themed).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
         }
         val texts = LinearLayout(themed).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(6), dp(8), dp(6))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             selectable(this)
             setOnClickListener { onOpen() }
             addView(pickerText(title, 14f, if (current) R.color.green else R.color.text, bold = current))
@@ -914,7 +921,7 @@ class FloatingUi(private val service: ConsoleService) {
                 contentDescription = playLabel
                 setPadding(dp(12), 0, dp(14), 0)
                 minWidth = dp(64)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 selectable(this)
                 setOnClickListener { onPlay() }
             })

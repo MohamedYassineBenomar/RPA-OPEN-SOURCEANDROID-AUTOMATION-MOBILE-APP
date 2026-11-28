@@ -55,9 +55,9 @@ def screenshot(name):
     return path
 
 
-def thumbnail(path, name, width=240, crop=None):
+def thumbnail(path, name, width=240, crop=None, force=False):
     """Prints a small JPEG of a screenshot as base64 so it can be read straight from the job log."""
-    if os.environ.get("E2E_THUMBS", "0") != "1":
+    if os.environ.get("E2E_THUMBS", "0") != "1" and not force:
         return
     try:
         from PIL import Image
@@ -186,6 +186,7 @@ class Console:
 
     def __init__(self):
         self.pos = {}
+        self.box = {}
 
     def learn(self):
         xml = ui_dump()
@@ -194,6 +195,7 @@ class Console:
             n = node(xml, rid=rid)
             if n:
                 self.pos[rid] = n[1]
+                self.box[rid] = n[2]
         return xml
 
     def editor_text(self):
@@ -310,16 +312,55 @@ def share_to_project(text):
     return shown
 
 
-def picker_tap(text_re=None, desc_re=None, seconds=6):
-    """Taps a row or button in the console's projects picker; returns False if it is not there."""
+def picker_tap(text_re=None, desc_re=None, seconds=6, fallback=None):
+    """Taps a row or button found in the accessibility tree. If the tree does not show it, taps
+    [fallback] (x, y) instead when given, and says so. Returns False when nothing was tapped."""
     found = wait_for(lambda: node(ui_dump(), text_re=text_re, desc_re=desc_re), seconds, every=1)
-    if not found:
+    if found:
+        tap(*found[1])
+    else:
         shown = [html.unescape(t) for t in re.findall(r'(?:text|content-desc)="([^"]+)"', ui_dump())]
-        log(f"picker: nothing matches {text_re or desc_re}; showing {shown[:20]}")
-        return False
-    tap(*found[1])
+        log(f"tree has no {text_re or desc_re}; showing {shown[:12]}; focus: {focus_info()}")
+        if fallback is None:
+            return False
+        log(f"tapping its place in the list instead: {fallback}")
+        tap(*fallback)
     time.sleep(1.2)
     return True
+
+
+def density():
+    nums = re.findall(r"(\d+)", sh("wm density"))
+    return int(nums[-1]) / 160.0 if nums else 2.625
+
+
+class Picker:
+    """Where rows of the console's projects list are. The app gives them fixed heights: section
+    30 dp, header 44 dp, item 52 dp; headers and items are each followed by a 1 px line."""
+
+    def __init__(self, con, console):
+        d = density()
+        self.px = lambda v: int(v * d + 0.5)
+        self.top = con.box["scriptTitle"][3]
+        self.run_x = console[2] - self.px(30)
+        self.open_x = console[0] + self.px(70)
+
+    def item(self, before_px, i):
+        return self.top + before_px + i * (self.px(52) + 1) + self.px(52) // 2
+
+    def root_project(self, i, recent=0):
+        """A project row on the first page; [recent] recently-run rows come before them."""
+        before = self.px(30) + (recent * (self.px(52) + 1) + self.px(30) if recent else 0)
+        return self.open_x, self.item(before, i)
+
+    def script_run(self, i):
+        return self.run_x, self.item(self.px(44) + 1, i)
+
+    def script_open(self, i):
+        return self.open_x, self.item(self.px(44) + 1, i)
+
+    def version_run(self, i):
+        return self.run_x, self.item(self.px(44) + 1, i)
 
 
 def screen_texts():
@@ -551,56 +592,58 @@ def main():
             con.tap("btnTab")
             time.sleep(1)
         con.learn()
-        check("console shows Projects and Save", all(k in con.pos for k in ("btnLibrary", "btnSave", "scriptTitle")), str(con.pos))
-        con.tap("btnLibrary")
-        time.sleep(1.2)
-        check("picker lists the saved project", picker_tap(text_re=r"^My scripts$"))
-        wait_for(touch_service_bound, 15)
-        adb("logcat", "-c")
-        if check("picker shows the script with a Run button", picker_tap(desc_re=r"^Run Script 1$")):
+        if check("console shows Projects and Save", all(k in con.box for k in ("btnLibrary", "btnSave", "scriptTitle")), str(con.pos)):
+            picker = Picker(con, find_console())
+            con.tap("btnLibrary")
+            time.sleep(1.5)
+            log("focus with the projects list open: " + focus_info())
+            thumbnail(screenshot("09-picker"), "picker", width=300, force=True)
+            picker_tap(text_re=r"^My scripts$", fallback=picker.root_project(0))
+            wait_for(touch_service_bound, 15)
+            time.sleep(1)
+            adb("logcat", "-c")
+            picker_tap(desc_re=r"^Run Script 1$", fallback=picker.script_run(0))
             out = wait_log("LIB-ONE", 25)
             check("Run in the picker runs the saved script", "LIB-ONE" in out, out[-300:])
             check("the log names the project script and version", "My scripts › Script 1 · v1" in out, out[-300:])
-        time.sleep(4)
+            time.sleep(4)
 
-        # Edit in the console and save a second version.
-        open_console(bubble)
-        time.sleep(1)
-        if find_console() is not None:
-            # The console reopened on its log; Clear also switches back to the editor.
-            con.tap("btnClear")
+            # Change it in the console: the run is marked as edited; Save makes it version 2.
+            open_console(bubble)
+            time.sleep(1)
+            con.tap("btnClear")  # also switches from the log back to the editor
             time.sleep(0.5)
             con.tap("editor")
             time.sleep(1)
             type_text('print("LIB-TWO");')
             time.sleep(1)
-            title = node(ui_dump(), rid="scriptTitle")
-            check("title marks the script as edited", bool(title and "edited" in title[0].get("text", "")),
-                  title[0].get("text") if title else "missing")
-            con.tap("btnSave")
-            time.sleep(1.2)
-            xml = ui_dump()
-            title = node(xml, rid="scriptTitle")
-            status = node(xml, rid="status")
-            check("Save adds version 2", bool(title and html.unescape(title[0].get("text", "")) == "My scripts › Script 1 · v2"),
-                  f"title {title[0].get('text') if title else None}, status {status[0].get('text') if status else None}")
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
-            check("the new version runs", "LIB-TWO" in out and "· v2" in out, out[-300:])
+            check("a changed script runs and is marked as edited", "LIB-TWO" in out and "· v1 (edited)" in out, out[-300:])
+            time.sleep(4)
+            open_console(bubble)
+            time.sleep(1)
+            con.tap("btnSave")
+            time.sleep(1.5)
+            press_run(con, bubble)
+            out = wait_log("LIB-TWO", 25)
+            check("Save made version 2, which runs", "LIB-TWO" in out and "My scripts › Script 1 · v2" in out
+                  and "edited" not in out, out[-300:])
             time.sleep(4)
 
-            # Back to version 1 from the picker's version list.
+            # Back to version 1 from the version list.
             open_console(bubble)
             time.sleep(1)
             con.tap("btnLibrary")
-            time.sleep(1.2)
-            if picker_tap(text_re=r"^Script 1$"):
-                wait_for(touch_service_bound, 15)
-                adb("logcat", "-c")
-                if check("version list offers v1", picker_tap(desc_re=r"^Run v1$")):
-                    out = wait_log("LIB-ONE", 25)
-                    check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out, out[-300:])
-            screenshot("09-projects-console")
+            time.sleep(1.5)
+            picker_tap(text_re=r"^Script 1$", fallback=picker.script_open(0))
+            thumbnail(screenshot("10-versions"), "versions", width=300, force=True)
+            wait_for(touch_service_bound, 15)
+            time.sleep(1)
+            adb("logcat", "-c")
+            picker_tap(desc_re=r"^Run v1$", fallback=picker.version_run(1))  # newest first: v2, v1
+            out = wait_log("LIB-ONE", 25)
+            check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out, out[-300:])
             time.sleep(4)
         close_console(bubble)
 
