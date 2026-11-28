@@ -20,6 +20,8 @@ import com.rpa.engine.Overlay
 import com.rpa.engine.ScriptError
 import com.rpa.engine.ScriptHost
 import com.rpa.engine.StopSignal
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Connects the script engine to the real phone: screen pixels, touches, overlays, text recognition. */
 class AndroidHost(
@@ -27,21 +29,49 @@ class AndroidHost(
     private val capturer: ScreenCapturer,
     private val overlays: OverlayManager,
     private val ocr: OcrEngine,
+    private val icon: FloatingIcon,
+    /**
+     * How long one look at the live screen takes, in milliseconds (0 = as fast as possible).
+     * Macrorify spends roughly this long grabbing a screenshot for every Color.get / getAll, and
+     * scripts written there count loop iterations as time, so matching it keeps their timing.
+     */
+    private val captureMs: Long,
     private val logSink: (String) -> Unit,
 ) : ScriptHost {
     private val main = Handler(Looper.getMainLooper())
     private var warnedCancelled = false
+    private var cacheOn = false
+    private var cacheFilled = false
 
     override fun screenWidth(): Int = capturer.width
     override fun screenHeight(): Int = capturer.height
 
-    override fun readPixels(xs: IntArray, ys: IntArray, count: Int, out: IntArray): Boolean =
-        capturer.readPixels(xs, ys, count, out)
+    /** Accounts for the time a screenshot takes; reads from a Cache.screen() snapshot are free. */
+    private fun pace() {
+        if (cacheOn) {
+            if (cacheFilled) return
+            cacheFilled = true
+        }
+        if (captureMs > 0) sleep(captureMs)
+    }
 
-    override fun readRect(x: Int, y: Int, w: Int, h: Int, out: IntArray): Boolean =
-        capturer.readRect(x, y, w, h, out)
+    override fun readPixels(xs: IntArray, ys: IntArray, count: Int, out: IntArray): Boolean {
+        val ok = capturer.readPixels(xs, ys, count, out)
+        pace()
+        return ok
+    }
 
-    override fun setScreenCache(enabled: Boolean) = capturer.setCache(enabled)
+    override fun readRect(x: Int, y: Int, w: Int, h: Int, out: IntArray): Boolean {
+        val ok = capturer.readRect(x, y, w, h, out)
+        pace()
+        return ok
+    }
+
+    override fun setScreenCache(enabled: Boolean) {
+        cacheOn = enabled
+        cacheFilled = false
+        capturer.setCache(enabled)
+    }
 
     private fun touch(): TouchService = TouchService.instance ?: throw ScriptError(
         "Clicks and swipes need Touch control. Open the RPA Console app and switch on " +
@@ -51,14 +81,26 @@ class AndroidHost(
     private fun clampX(x: Int): Float = x.coerceIn(0, Math.max(0, capturer.width - 1)).toFloat()
     private fun clampY(y: Int): Float = y.coerceIn(0, Math.max(0, capturer.height - 1)).toFloat()
 
-    private fun send(path: Path, durationMs: Long) {
+    private fun send(path: Path, durationMs: Long, underIcon: Boolean) {
         val service = touch()
         val delivered = try {
+            if (underIcon) {
+                // The floating icon is in the way: take it off screen for the length of the touch.
+                val hidden = CountDownLatch(1)
+                main.post {
+                    icon.setAside(true)
+                    hidden.countDown()
+                }
+                hidden.await(1, TimeUnit.SECONDS)
+                Thread.sleep(ICON_ASIDE_SETTLE_MS)
+            }
             service.perform(path, durationMs)
         } catch (e: InterruptedException) {
             throw StopSignal()
         } catch (e: RuntimeException) {
             throw ScriptError("The touch could not be sent: ${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            if (underIcon) main.post { icon.setAside(false) }
         }
         if (!delivered && !warnedCancelled) {
             warnedCancelled = true
@@ -72,7 +114,7 @@ class AndroidHost(
         val path = Path()
         path.moveTo(px, py)
         path.lineTo(px, py)
-        send(path, holdMs)
+        send(path, holdMs, icon.covers(px.toInt(), py.toInt()))
     }
 
     override fun swipe(xs: IntArray, ys: IntArray, count: Int, durationMs: Long) {
@@ -81,7 +123,8 @@ class AndroidHost(
         path.moveTo(clampX(xs[0]), clampY(ys[0]))
         for (i in 1 until count) path.lineTo(clampX(xs[i]), clampY(ys[i]))
         if (count == 1) path.lineTo(clampX(xs[0]), clampY(ys[0]))
-        send(path, durationMs)
+        // A swipe is caught by whatever window is under its first point.
+        send(path, durationMs, icon.covers(clampX(xs[0]).toInt(), clampY(ys[0]).toInt()))
     }
 
     override fun sleep(ms: Long) {
@@ -173,5 +216,17 @@ class AndroidHost(
 
     private companion object {
         const val TAG = "RpaHost"
+
+        /** Time for the window manager to stop routing touches to the icon once it is hidden. */
+        const val ICON_ASIDE_SETTLE_MS = 70L
     }
+}
+
+/** What the script host needs to know about the floating icon, which sits on top of everything. */
+interface FloatingIcon {
+    /** True when the icon covers this screen pixel. Called on the script thread. */
+    fun covers(x: Int, y: Int): Boolean
+
+    /** Hides or restores the icon. Called on the main thread. */
+    fun setAside(aside: Boolean)
 }

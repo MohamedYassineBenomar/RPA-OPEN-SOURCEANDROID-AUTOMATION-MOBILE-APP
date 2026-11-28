@@ -143,7 +143,13 @@ class ConsoleService : Service() {
         val screen = ui ?: return
         if (scriptThread?.isAlive == true) return
 
-        val host = AndroidHost(this, c, o, ocr) { line -> emit(line) }
+        val icon = object : FloatingIcon {
+            override fun covers(x: Int, y: Int): Boolean = ui?.bubbleCovers(x, y) ?: false
+            override fun setAside(aside: Boolean) {
+                ui?.setBubbleAside(aside)
+            }
+        }
+        val host = AndroidHost(this, c, o, ocr, icon, AppSettings.captureMs(this)) { line -> emit(line) }
         val rt = Interp(host)
         interp = rt
         stopRequested = false
@@ -196,6 +202,7 @@ class ConsoleService : Service() {
             scriptThread = null
         }
         overlays?.removeAll()
+        ui?.setBubbleAside(false)
         val message = when {
             error != null -> "✗ $error"
             finished -> "✓ " + (rt.stopMessage ?: "Script finished")

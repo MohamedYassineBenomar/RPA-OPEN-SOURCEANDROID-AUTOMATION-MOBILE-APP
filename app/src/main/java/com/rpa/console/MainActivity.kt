@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var touchHint: TextView
     private lateinit var playButton: Button
     private lateinit var playHint: TextView
+    private lateinit var speedCompat: Button
+    private lateinit var speedMax: Button
+    private lateinit var speedText: TextView
     private val main = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +61,17 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFY)
         }
         playButton.setOnClickListener { onPlay() }
+        speedCompat = findViewById(R.id.speedCompatButton)
+        speedMax = findViewById(R.id.speedMaxButton)
+        speedText = findViewById(R.id.speedText)
+        speedCompat.setOnClickListener {
+            AppSettings.setCaptureMs(this, AppSettings.MACRORIFY_CAPTURE_MS)
+            refresh()
+        }
+        speedMax.setOnClickListener {
+            AppSettings.setCaptureMs(this, 0)
+            refresh()
+        }
 
         if (Build.VERSION.SDK_INT < 33) findViewById<View>(R.id.notifyCard).visibility = View.GONE
         // Sideloaded apps only hit the "restricted setting" wall on Android 13 and later.
@@ -102,6 +116,11 @@ class MainActivity : Activity() {
         overlayButton.visibility = if (overlay) View.GONE else View.VISIBLE
         notifyButton.visibility = if (notify) View.GONE else View.VISIBLE
         if (Build.VERSION.SDK_INT >= 33) touchHint.visibility = if (touch) View.GONE else View.VISIBLE
+
+        val paced = AppSettings.captureMs(this) > 0
+        speedCompat.setBackgroundResource(if (paced) R.drawable.btn_selected else R.drawable.btn_secondary)
+        speedMax.setBackgroundResource(if (paced) R.drawable.btn_secondary else R.drawable.btn_selected)
+        speedText.setText(if (paced) R.string.speed_compat_text else R.string.speed_max_text)
 
         val running = ConsoleService.isRunning
         playButton.setText(if (running) R.string.stop else R.string.play)

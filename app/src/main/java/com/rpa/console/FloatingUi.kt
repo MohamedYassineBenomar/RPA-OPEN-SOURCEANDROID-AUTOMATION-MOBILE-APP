@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Point
 import android.graphics.Typeface
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -43,7 +44,10 @@ class FloatingUi(private val service: ConsoleService) {
 
     private lateinit var bubble: TextView
     private lateinit var bubbleLp: WindowManager.LayoutParams
-    private var bubbleAdded = false
+    @Volatile private var bubbleAdded = false
+    @Volatile private var bubbleX = 0
+    @Volatile private var bubbleY = 0
+    @Volatile private var bubbleAside = false
     private val bubbleSize = dp(52)
 
     private var root: ConsoleRootLayout? = null
@@ -96,13 +100,23 @@ class FloatingUi(private val service: ConsoleService) {
             contentDescription = service.getString(R.string.app_name)
         }
         val size = screenSize()
+        // Positioned in absolute screen pixels (like script coordinates), so the service always
+        // knows exactly which pixels the icon covers.
         bubbleLp = WindowManager.LayoutParams(
             bubbleSize, bubbleSize, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
             x = prefs.getInt(KEY_BUBBLE_X, size.x - bubbleSize - dp(10))
-            y = prefs.getInt(KEY_BUBBLE_Y, (size.y * 0.55f).toInt())
+            y = prefs.getInt(KEY_BUBBLE_Y, (size.y * 0.13f).toInt())
+            if (Build.VERSION.SDK_INT >= 30) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
         clampBubble(size)
         bubble.setOnTouchListener(BubbleTouch())
@@ -111,13 +125,48 @@ class FloatingUi(private val service: ConsoleService) {
         styleBubble()
     }
 
+    private fun systemDimen(name: String): Int {
+        @SuppressLint("DiscouragedApi", "InternalInsetResource")
+        val id = service.resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) service.resources.getDimensionPixelSize(id) else 0
+    }
+
+    /** Keeps the icon on screen and clear of the status and navigation bars, which would cover it. */
     private fun clampBubble(size: Point) {
-        bubbleLp.x = bubbleLp.x.coerceIn(0, Math.max(0, size.x - bubbleSize))
-        bubbleLp.y = bubbleLp.y.coerceIn(0, Math.max(0, size.y - bubbleSize))
+        val landscape = size.x > size.y
+        val top = systemDimen("status_bar_height")
+        val bottom = if (landscape) 0 else systemDimen("navigation_bar_height")
+        val side = if (landscape) systemDimen("navigation_bar_height") else 0
+        bubbleLp.x = bubbleLp.x.coerceIn(side, Math.max(side, size.x - bubbleSize - side))
+        bubbleLp.y = bubbleLp.y.coerceIn(top, Math.max(top, size.y - bubbleSize - bottom))
+        bubbleX = bubbleLp.x
+        bubbleY = bubbleLp.y
+    }
+
+    /** True when the icon covers this screen pixel. Safe to call from the script thread. */
+    fun bubbleCovers(x: Int, y: Int): Boolean =
+        bubbleAdded && !bubbleAside && x >= bubbleX && x < bubbleX + bubbleSize && y >= bubbleY && y < bubbleY + bubbleSize
+
+    /**
+     * Takes the icon off screen for a moment so a script's touch can reach what is underneath it,
+     * instead of landing on the icon and toggling the console.
+     */
+    fun setBubbleAside(aside: Boolean) {
+        if (!bubbleAdded) return
+        bubbleAside = aside
+        bubble.visibility = if (aside) View.INVISIBLE else View.VISIBLE
     }
 
     private fun styleBubble() {
         if (!bubbleAdded) return
+        // A running script usually means nobody is touching the phone: keep the screen from
+        // timing out (and, on recent Android versions, from ending the screen sharing with it).
+        val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val flags = if (running) bubbleLp.flags or keepOn else bubbleLp.flags and keepOn.inv()
+        if (flags != bubbleLp.flags) {
+            bubbleLp.flags = flags
+            updateBubble()
+        }
         bubble.setBackgroundResource(
             when {
                 running -> R.drawable.bubble_running
