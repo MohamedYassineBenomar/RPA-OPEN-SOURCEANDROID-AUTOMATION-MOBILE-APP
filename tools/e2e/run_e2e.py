@@ -317,6 +317,7 @@ def main():
     log("device: " + sh("getprop ro.build.version.release").strip() + " (API " +
         sh("getprop ro.build.version.sdk").strip() + "), " + sh("wm size").strip() + ", " + sh("wm density").strip())
 
+    adb("uninstall", PKG)  # a clean start, also when this is a retry
     log(adb("install", "-r", "-g", apk, timeout=300).strip())
     sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
     sh(f"appops set {PKG} PROJECT_MEDIA allow")

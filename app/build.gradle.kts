@@ -19,7 +19,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("RPA_VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("RPA_VERSION_NAME") ?: "1.0.0"
+        versionName = System.getenv("RPA_VERSION_NAME") ?: (findProperty("rpaVersionName") as String)
         ndk {
             // Phones are ARM. Pass -PrpaAbis=x86_64 to build for an emulator instead.
             abiFilters += ((findProperty("rpaAbis") as String?) ?: "arm64-v8a,armeabi-v7a").split(",")
