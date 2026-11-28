@@ -1,0 +1,157 @@
+name: Build
+
+# For every pull request and every commit on main: unit tests, a release APK, and an end-to-end
+# run of that APK on emulators.
+# On main, the APK is also published as a GitHub release for the version in gradle.properties
+# (once per version). Pushing a tag like v1.2.0 publishes that version too.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "LICENSE"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Tests and APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Keep downloaded dependencies between runs on every branch, not only the default one.
+          cache-read-only: false
+
+      - name: Version
+        id: version
+        run: |
+          base="$(sed -n 's/^rpaVersionName=//p' gradle.properties)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            name="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            name="$base"
+          else
+            name="$base-build$GITHUB_RUN_NUMBER"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "RPA_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "RPA_VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Engine tests
+        run: tools/ci/gradle-retry.sh :engine:test
+
+      - name: Build APK
+        run: |
+          tools/ci/gradle-retry.sh :app:assembleRelease
+          # One fixed file name, so the README can link straight to the newest download.
+          cp app/build/outputs/apk/release/app-release.apk RPA-Console.apk
+          ls -l RPA-Console.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RPA-Console-apk
+          path: RPA-Console.apk
+          if-no-files-found: error
+
+  e2e:
+    name: Emulator test (Android API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # Android 10, 12, 14 and 16
+        api-level: [29, 31, 34, 36]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Same code and build settings as the published APK, with emulator (x86_64) native libraries.
+      - name: Build APK for the emulator
+        run: tools/ci/gradle-retry.sh :app:assembleRelease -PrpaAbis=x86_64
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Test tools
+        run: python3 -m pip install --quiet pillow
+
+      - name: Run the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          # Emulators on shared runners hiccup now and then: a failed pass gets one clean retry.
+          script: python3 tools/e2e/run_e2e.py app/build/outputs/apk/release/app-release.apk || python3 tools/e2e/run_e2e.py app/build/outputs/apk/release/app-release.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-api${{ matrix.api-level }}
+          path: e2e-out
+          if-no-files-found: ignore
+
+  release:
+    name: Publish release
+    needs: [build, e2e]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RPA-Console-apk
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Raise rpaVersionName in gradle.properties to publish a new one."
+            exit 0
+          fi
+          cat > notes.md <<EOF
+          **Install:** download \`RPA-Console.apk\` below on your Android phone (Android 8.0 or newer) and open it. If Play Protect asks, choose to install anyway.
+
+          **First launch:** allow *Display over other apps*, switch on *Touch control* (on Android 13 and later you may first need App info → ⋮ → *Allow restricted settings*), then press **Start console** and share the entire screen.
+
+          Tap the floating icon to open the console, paste a script and press **Run**. The [README](https://github.com/$GH_REPO#readme) has the full guide and the script reference.
+          EOF
+          gh release create "$tag" RPA-Console.apk --target "$GITHUB_SHA" \
+            --title "RPA Console $VERSION" --notes-file notes.md

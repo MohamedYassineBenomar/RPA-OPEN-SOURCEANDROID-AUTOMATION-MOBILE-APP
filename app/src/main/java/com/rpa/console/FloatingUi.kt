@@ -1,0 +1,717 @@
+package com.rpa.console
+
+import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.graphics.Typeface
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
+import android.text.Layout
+import android.text.TextWatcher
+import android.util.Log
+import android.util.TypedValue
+import android.view.ContextThemeWrapper
+import android.view.Display
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * The two floating windows: the draggable `>_` icon, and the console it opens and closes
+ * (script editor, log, Run/Stop). Everything here runs on the main thread except [appendLog].
+ */
+class FloatingUi(private val service: ConsoleService) {
+    private val wm = service.getSystemService(WindowManager::class.java)
+    private val themed = ContextThemeWrapper(service, R.style.ConsoleTheme)
+    private val prefs = service.getSharedPreferences("console", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val density = service.resources.displayMetrics.density
+
+    private lateinit var bubble: TextView
+    private lateinit var bubbleLp: WindowManager.LayoutParams
+    @Volatile private var bubbleAdded = false
+    @Volatile private var bubbleX = 0
+    @Volatile private var bubbleY = 0
+    @Volatile private var bubbleAside = false
+
+    // While the console is open the icon parks just below it, so it never covers the text.
+    private var docked = false
+    private var homeX = 0
+    private var homeY = 0
+    private val bubbleSize = dp(52)
+
+    private var root: ConsoleRootLayout? = null
+    private var consoleLp: WindowManager.LayoutParams? = null
+    private var consoleShown = false
+    private lateinit var editor: EditText
+    private lateinit var logScroll: ScrollView
+    private lateinit var logText: TextView
+    private lateinit var status: TextView
+    private lateinit var btnRun: TextView
+    private lateinit var btnStop: TextView
+    private lateinit var btnClear: TextView
+    private lateinit var btnTab: TextView
+
+    private var running = false
+    private var failed = false
+    private var showingLog = false
+    private var startedAt = 0L
+    private var idleStatus: CharSequence = service.getString(R.string.status_ready)
+    private var idleStatusIsError = false
+    private var cleared: String? = null
+    private var exitArmedAt = 0L
+    private var foldedForRun = false
+
+    private val log = StringBuilder()
+    private val pendingLog = StringBuilder()
+    private var flushPosted = false
+    private var logDirty = true
+
+    private fun dp(v: Int): Int = (v * density + 0.5f).toInt()
+
+    @Suppress("DEPRECATION")
+    private fun screenSize(): Point {
+        val p = Point()
+        service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(p)
+        return p
+    }
+
+    // ----- floating icon --------------------------------------------------------------------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    fun show() {
+        if (bubbleAdded) return
+        bubble = TextView(themed).apply {
+            text = ">_"
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            contentDescription = service.getString(R.string.app_name)
+        }
+        val size = screenSize()
+        // Positioned in absolute screen pixels (like script coordinates), so the service always
+        // knows exactly which pixels the icon covers.
+        bubbleLp = WindowManager.LayoutParams(
+            bubbleSize, bubbleSize, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = prefs.getInt(KEY_BUBBLE_X, size.x - bubbleSize - dp(10))
+            y = prefs.getInt(KEY_BUBBLE_Y, (size.y * 0.13f).toInt())
+            if (Build.VERSION.SDK_INT >= 30) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        clampBubble(size)
+        bubble.setOnTouchListener(BubbleTouch())
+        wm.addView(bubble, bubbleLp)
+        bubbleAdded = true
+        styleBubble()
+    }
+
+    private fun systemDimen(name: String): Int {
+        @SuppressLint("DiscouragedApi", "InternalInsetResource")
+        val id = service.resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) service.resources.getDimensionPixelSize(id) else 0
+    }
+
+    /** Keeps the icon on screen and clear of the status and navigation bars, which would cover it. */
+    private fun clampBubble(size: Point) {
+        val landscape = size.x > size.y
+        val top = systemDimen("status_bar_height")
+        val bottom = if (landscape) 0 else systemDimen("navigation_bar_height")
+        val side = if (landscape) systemDimen("navigation_bar_height") else 0
+        bubbleLp.x = bubbleLp.x.coerceIn(side, Math.max(side, size.x - bubbleSize - side))
+        bubbleLp.y = bubbleLp.y.coerceIn(top, Math.max(top, size.y - bubbleSize - bottom))
+        bubbleX = bubbleLp.x
+        bubbleY = bubbleLp.y
+    }
+
+    /** True when the icon covers this screen pixel. Safe to call from the script thread. */
+    fun bubbleCovers(x: Int, y: Int): Boolean =
+        bubbleAdded && !bubbleAside && x >= bubbleX && x < bubbleX + bubbleSize && y >= bubbleY && y < bubbleY + bubbleSize
+
+    /**
+     * Takes the icon off screen for a moment so a script's touch can reach what is underneath it,
+     * instead of landing on the icon and toggling the console.
+     */
+    fun setBubbleAside(aside: Boolean) {
+        if (!bubbleAdded) return
+        bubbleAside = aside
+        bubble.visibility = if (aside) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun styleBubble() {
+        if (!bubbleAdded) return
+        // A running script usually means nobody is touching the phone: keep the screen from
+        // timing out (and, on recent Android versions, from ending the screen sharing with it).
+        val keepOn = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        val flags = if (running) bubbleLp.flags or keepOn else bubbleLp.flags and keepOn.inv()
+        if (flags != bubbleLp.flags) {
+            bubbleLp.flags = flags
+            updateBubble()
+        }
+        bubble.setBackgroundResource(
+            when {
+                running -> R.drawable.bubble_running
+                failed -> R.drawable.bubble_error
+                else -> R.drawable.bubble_idle
+            }
+        )
+        bubble.setTextColor(
+            service.getColor(
+                when {
+                    running -> R.color.green
+                    failed -> R.color.red
+                    else -> R.color.text
+                }
+            )
+        )
+    }
+
+    /** Tap toggles the console, drag moves the icon, a long press stops the running script. */
+    private inner class BubbleTouch : View.OnTouchListener {
+        private val slop = ViewConfiguration.get(service).scaledTouchSlop
+        private var downX = 0f
+        private var downY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var moved = false
+        private var longFired = false
+        private val longPress = Runnable {
+            if (!moved) {
+                longFired = true
+                bubble.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                service.onBubbleLongPress()
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX
+                    downY = e.rawY
+                    startX = bubbleLp.x
+                    startY = bubbleLp.y
+                    moved = false
+                    longFired = false
+                    main.postDelayed(longPress, LONG_PRESS_MS)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                        moved = true
+                        main.removeCallbacks(longPress)
+                    }
+                    if (moved) {
+                        bubbleLp.x = startX + dx.toInt()
+                        bubbleLp.y = startY + dy.toInt()
+                        clampBubble(screenSize())
+                        updateBubble()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    main.removeCallbacks(longPress)
+                    if (moved) {
+                        // A position chosen while the console is open is only for as long as it is open.
+                        if (!docked) {
+                            prefs.edit().putInt(KEY_BUBBLE_X, bubbleLp.x).putInt(KEY_BUBBLE_Y, bubbleLp.y).apply()
+                        }
+                    } else if (!longFired) {
+                        // Posted, because opening the console re-adds this very view.
+                        main.post { toggleConsole() }
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> main.removeCallbacks(longPress)
+            }
+            return true
+        }
+    }
+
+    private fun updateBubble() {
+        try {
+            wm.updateViewLayout(bubble, bubbleLp)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not move the icon", e)
+        }
+    }
+
+    // ----- console window ---------------------------------------------------------------------------
+
+    fun toggleConsole() {
+        if (consoleShown) hideConsole() else showConsole()
+    }
+
+    private fun consoleFlags(): Int {
+        // The log is read-only, so while it is showing the window does not take keyboard focus and
+        // the app underneath keeps running normally. The editor needs focus for typing and pasting.
+        var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        if (showingLog) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        return flags
+    }
+
+    private fun consoleParams(): WindowManager.LayoutParams {
+        val size = screenSize()
+        val landscape = size.x > size.y
+        val margin = dp(8)
+        val w = if (landscape) (size.x * 0.62f).toInt() else size.x - 2 * margin
+        val h = if (landscape) (size.y * 0.74f).toInt() else (size.y * 0.46f).toInt()
+        return WindowManager.LayoutParams(
+            w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, consoleFlags(), PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = margin
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        }
+    }
+
+    // Layout.BREAK_STRATEGY_SIMPLE is the same value as the newer LineBreaker constant, on all versions.
+    @SuppressLint("WrongConstant", "InflateParams")
+    private fun ensureConsole(): ConsoleRootLayout {
+        root?.let { return it }
+        val v = LayoutInflater.from(themed).inflate(R.layout.console, null) as ConsoleRootLayout
+        // Posted, so the window is not removed while it is still handling the key event.
+        v.onBack = { main.post { hideConsole() } }
+        editor = v.findViewById(R.id.editor)
+        logScroll = v.findViewById(R.id.logScroll)
+        logText = v.findViewById(R.id.logText)
+        status = v.findViewById(R.id.status)
+        btnRun = v.findViewById(R.id.btnRun)
+        btnStop = v.findViewById(R.id.btnStop)
+        btnClear = v.findViewById(R.id.btnClear)
+        btnTab = v.findViewById(R.id.btnTab)
+
+        // Scripts are often one very long line; plain greedy wrapping keeps editing responsive.
+        editor.setHorizontallyScrolling(false)
+        editor.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+        editor.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+        editor.typeface = Typeface.MONOSPACE
+        // The editor uses the "visible password" input type only to switch off auto-correct. Since
+        // Android 15 the system hides password fields from screen sharing, which would black out
+        // the whole console in the capture, so say explicitly that a script is not a secret.
+        if (Build.VERSION.SDK_INT >= 35) {
+            v.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
+            editor.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
+        }
+        editor.setText(ScriptStore.load(service))
+        editor.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                main.removeCallbacks(saveLater)
+                main.postDelayed(saveLater, 1200)
+            }
+        })
+
+        btnRun.setOnClickListener { onRun() }
+        btnStop.setOnClickListener { service.stopScript() }
+        v.findViewById<View>(R.id.btnPaste).setOnClickListener { onPaste(true) }
+        btnClear.setOnClickListener { onClear() }
+        btnTab.setOnClickListener { setTab(!showingLog) }
+        status.setOnClickListener { setTab(true) }
+        v.findViewById<View>(R.id.btnHide).visibility = View.GONE
+        v.findViewById<View>(R.id.btnExit).setOnClickListener {
+            val now = SystemClock.uptimeMillis()
+            if (now - exitArmedAt < 3500) {
+                service.exit()
+            } else {
+                exitArmedAt = now
+                showStatus("Tap ✕ again to close RPA Console completely", true)
+                main.postDelayed({ refreshStatus() }, 3500)
+            }
+        }
+        root = v
+        return v
+    }
+
+    private val saveLater = Runnable { saveScript() }
+
+    private fun saveScript() {
+        if (root == null) return
+        main.removeCallbacks(saveLater)
+        ScriptStore.save(service, editor.text.toString())
+    }
+
+    /** Replaces the editor content, e.g. with a script shared to the app from elsewhere. */
+    fun setScript(text: String) {
+        ScriptStore.save(service, text)
+        if (root != null) {
+            editor.setText(text)
+            main.removeCallbacks(saveLater)
+            cleared = null
+            btnClear.setText(R.string.clear)
+        }
+        if (showingLog) setTab(false)
+    }
+
+    fun showConsole() {
+        if (consoleShown) return
+        val v = ensureConsole()
+        // After a failure, open straight on the log so the reason is the first thing seen.
+        if (failed) showingLog = true
+        val lp = consoleParams()
+        try {
+            wm.addView(v, lp)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "could not open the console", e)
+            return
+        }
+        consoleLp = lp
+        consoleShown = true
+        raiseBubble()
+        dockBubble()
+        applyTab()
+        refreshButtons()
+        refreshStatus()
+        if (running) main.post(tick)
+    }
+
+    fun hideConsole() {
+        if (!consoleShown) return
+        val v = root ?: return
+        hideKeyboard()
+        saveScript()
+        try {
+            wm.removeViewImmediate(v)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not close the console", e)
+        }
+        consoleShown = false
+        main.removeCallbacks(tick)
+        undockBubble()
+    }
+
+    /** Moves the icon to just under the console's bottom-right corner while the console is open. */
+    private fun dockBubble() {
+        val v = root ?: return
+        // Posted: the console's place on screen is known only after its first layout.
+        v.post {
+            if (!consoleShown || !bubbleAdded || v.width == 0) return@post
+            val at = IntArray(2)
+            v.getLocationOnScreen(at)
+            if (!docked) {
+                docked = true
+                homeX = bubbleLp.x
+                homeY = bubbleLp.y
+            }
+            bubbleLp.x = at[0] + v.width - bubbleSize
+            bubbleLp.y = at[1] + v.height + dp(6)
+            clampBubble(screenSize())
+            updateBubble()
+        }
+    }
+
+    private fun undockBubble() {
+        if (!docked) return
+        docked = false
+        bubbleLp.x = homeX
+        bubbleLp.y = homeY
+        if (bubbleAdded) {
+            clampBubble(screenSize())
+            updateBubble()
+        }
+    }
+
+    /** Keeps the icon above the console so it can always be tapped to close it. */
+    private fun raiseBubble() {
+        if (!bubbleAdded) return
+        try {
+            wm.removeViewImmediate(bubble)
+            wm.addView(bubble, bubbleLp)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not raise the icon", e)
+        }
+    }
+
+    private fun hideKeyboard() {
+        val v = root ?: return
+        service.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+    }
+
+    private fun setTab(log: Boolean) {
+        if (root == null || showingLog == log) return
+        showingLog = log
+        if (log) hideKeyboard()
+        applyTab()
+    }
+
+    private fun applyTab() {
+        editor.visibility = if (showingLog) View.GONE else View.VISIBLE
+        logScroll.visibility = if (showingLog) View.VISIBLE else View.GONE
+        btnTab.setText(if (showingLog) R.string.tab_script else R.string.tab_log)
+        val lp = consoleLp
+        if (consoleShown && lp != null && lp.flags != consoleFlags()) {
+            lp.flags = consoleFlags()
+            try {
+                wm.updateViewLayout(root, lp)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not update the console window", e)
+            }
+        }
+        if (showingLog) {
+            logDirty = true
+            renderLog()
+        }
+    }
+
+    private fun refreshButtons() {
+        if (root == null) return
+        btnRun.isEnabled = !running
+        btnRun.alpha = if (running) 0.35f else 1f
+        btnStop.isEnabled = running
+        btnStop.alpha = if (running) 1f else 0.35f
+    }
+
+    // ----- actions --------------------------------------------------------------------------------
+
+    private fun onRun() {
+        if (running) return
+        val text = editor.text.toString()
+        if (text.isBlank()) {
+            setIdleStatus(service.getString(R.string.nothing_to_run), true)
+            return
+        }
+        saveScript()
+        hideKeyboard()
+        service.runScript(text)
+    }
+
+    private fun onPaste(retry: Boolean) {
+        // The clipboard can only be read by the window that has focus, which the log view gives up.
+        if (showingLog) setTab(false)
+        val text = try {
+            val clip = service.getSystemService(ClipboardManager::class.java).primaryClip
+            if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(service)?.toString() else null
+        } catch (e: RuntimeException) {
+            null
+        }
+        if (text.isNullOrEmpty()) {
+            if (retry) {
+                main.postDelayed({ if (consoleShown) onPaste(false) }, 300)
+            } else {
+                setIdleStatus(service.getString(R.string.clipboard_empty), true)
+            }
+            return
+        }
+        val a = Math.max(0, editor.selectionStart)
+        val b = Math.max(0, editor.selectionEnd)
+        editor.text.replace(Math.min(a, b), Math.max(a, b), text)
+        setIdleStatus("Pasted ${text.length} characters", false)
+    }
+
+    private val forgetCleared = Runnable {
+        cleared = null
+        if (root != null) btnClear.setText(R.string.clear)
+    }
+
+    private fun onClear() {
+        val previous = cleared
+        main.removeCallbacks(forgetCleared)
+        if (previous != null) {
+            editor.setText(previous)
+            cleared = null
+            btnClear.setText(R.string.clear)
+        } else if (editor.length() > 0) {
+            if (showingLog) setTab(false)
+            cleared = editor.text.toString()
+            editor.setText("")
+            btnClear.setText(R.string.undo)
+            main.postDelayed(forgetCleared, 6000)
+        }
+    }
+
+    // ----- status line ----------------------------------------------------------------------------
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running || !consoleShown) return
+            refreshStatus()
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    private fun showStatus(text: CharSequence, error: Boolean) {
+        if (root == null) return
+        status.text = text
+        status.setTextColor(service.getColor(if (error) R.color.red else R.color.text_dim))
+    }
+
+    private fun refreshStatus() {
+        if (running) {
+            val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+            showStatus("${service.getString(R.string.status_running)} ${seconds}s  ·  hold the icon to stop", false)
+            if (root != null) status.setTextColor(service.getColor(R.color.green))
+        } else {
+            showStatus(idleStatus, idleStatusIsError)
+        }
+    }
+
+    private fun setIdleStatus(text: CharSequence, error: Boolean) {
+        idleStatus = text
+        idleStatusIsError = error
+        if (!running) refreshStatus()
+    }
+
+    // ----- called by the service --------------------------------------------------------------------
+
+    fun onScriptStarting() {
+        running = true
+        failed = false
+        startedAt = SystemClock.elapsedRealtime()
+        refreshButtons()
+        showStatus(service.getString(R.string.status_starting), false)
+        styleBubble()
+    }
+
+    /**
+     * The script parsed and is now running: fold the console away so the script can see and touch
+     * the whole screen.
+     */
+    fun onScriptStarted() {
+        if (consoleShown) {
+            hideConsole()
+            foldedForRun = true
+            Toast.makeText(service, R.string.script_running_toast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun onScriptEnded(message: String, error: Boolean) {
+        val quick = SystemClock.elapsedRealtime() - startedAt < QUICK_RUN_MS
+        running = false
+        failed = error
+        main.removeCallbacks(tick)
+        idleStatus = message.lineSequence().first()
+        idleStatusIsError = error
+        refreshButtons()
+        refreshStatus()
+        styleBubble()
+        if (consoleShown) {
+            if (error) setTab(true)
+        } else if (error || (foldedForRun && quick)) {
+            // Failed, or over almost at once: bring the console back with the result.
+            showingLog = true
+            showConsole()
+        } else {
+            Toast.makeText(service, idleStatus, Toast.LENGTH_SHORT).show()
+        }
+        foldedForRun = false
+    }
+
+    fun isRunning() = running
+
+    // ----- log ------------------------------------------------------------------------------------
+
+    /** Adds a line to the log. Safe to call from any thread; screen updates are batched. */
+    fun appendLog(line: String) {
+        synchronized(pendingLog) {
+            if (pendingLog.length > MAX_PENDING) return
+            pendingLog.append(line).append('\n')
+            if (!flushPosted) {
+                flushPosted = true
+                main.postDelayed(flush, 150)
+            }
+        }
+    }
+
+    private val flush = Runnable {
+        val chunk: String
+        synchronized(pendingLog) {
+            flushPosted = false
+            chunk = pendingLog.toString()
+            pendingLog.setLength(0)
+        }
+        log.append(chunk)
+        if (log.length > MAX_LOG) {
+            val cut = log.indexOf("\n", log.length - MAX_LOG * 3 / 4)
+            log.delete(0, if (cut < 0) log.length - MAX_LOG * 3 / 4 else cut + 1)
+        }
+        logDirty = true
+        renderLog()
+    }
+
+    private fun renderLog() {
+        if (root == null || !consoleShown || !showingLog || !logDirty) return
+        logDirty = false
+        logText.text = if (log.isEmpty()) service.getString(R.string.log_empty) else log.toString()
+        logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    fun clearLog() {
+        log.setLength(0)
+        logDirty = true
+        renderLog()
+    }
+
+    // ----- lifecycle ------------------------------------------------------------------------------
+
+    /** Re-fits both windows after the screen rotates. */
+    fun onScreenChanged() {
+        if (bubbleAdded) {
+            clampBubble(screenSize())
+            updateBubble()
+        }
+        if (consoleShown) {
+            val lp = consoleParams()
+            consoleLp = lp
+            try {
+                wm.updateViewLayout(root, lp)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not resize the console", e)
+            }
+            main.postDelayed({ dockBubble() }, 300)
+        }
+    }
+
+    fun destroy() {
+        main.removeCallbacksAndMessages(null)
+        if (root != null) ScriptStore.save(service, editor.text.toString())
+        if (consoleShown) {
+            try {
+                wm.removeViewImmediate(root)
+            } catch (_: RuntimeException) {
+            }
+            consoleShown = false
+        }
+        if (bubbleAdded) {
+            try {
+                wm.removeViewImmediate(bubble)
+            } catch (_: RuntimeException) {
+            }
+            bubbleAdded = false
+        }
+    }
+
+    private companion object {
+        const val TAG = "RpaUi"
+        const val KEY_BUBBLE_X = "bubble_x"
+        const val KEY_BUBBLE_Y = "bubble_y"
+        const val LONG_PRESS_MS = 650L
+        const val QUICK_RUN_MS = 2500L
+        const val MAX_LOG = 60_000
+        const val MAX_PENDING = 200_000
+    }
+}

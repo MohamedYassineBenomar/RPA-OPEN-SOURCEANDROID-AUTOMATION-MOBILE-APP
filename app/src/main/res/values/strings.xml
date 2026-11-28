@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RPA Console</string>
+    <string name="tagline">Run automation scripts on top of any app</string>
+
+    <string name="step_overlay_title">Display over other apps</string>
+    <string name="step_overlay_text">Lets the floating console icon appear on top of other apps.</string>
+    <string name="step_touch_title">Touch control</string>
+    <string name="step_touch_text">An accessibility service that performs the clicks and swipes your script asks for. It does not read what is on screen.</string>
+    <string name="step_touch_hint">If the switch is greyed out with \"Restricted setting\": open App info below, tap ⋮ in the top-right corner, choose \"Allow restricted settings\", then come back and try again.</string>
+    <string name="step_notify_title">Notifications (optional)</string>
+    <string name="step_notify_text">Shows the \"console is running\" notification with quick Stop buttons.</string>
+
+    <string name="grant">Allow</string>
+    <string name="open_settings">Open settings</string>
+    <string name="app_info">App info</string>
+    <string name="granted">On</string>
+    <string name="not_granted">Off</string>
+
+    <string name="play">Start console</string>
+    <string name="stop">Stop console</string>
+    <string name="play_hint">Android will ask to share your screen: choose the entire screen. Scripts read pixel colours from it; nothing is recorded or sent anywhere.</string>
+    <string name="running_hint">The console is running. Tap the floating  &gt;_  icon to open it, paste a script and press Run.</string>
+    <string name="import_label">Load as script</string>
+    <string name="import_title">Script received</string>
+    <string name="import_load">Load into console</string>
+    <string name="import_discard">Discard</string>
+    <string name="import_loaded">Script loaded — open the console and press Run</string>
+    <string name="import_failed">Could not read the shared text</string>
+    <string name="speed_title">Script speed</string>
+    <string name="speed_compat">Like Macrorify</string>
+    <string name="speed_max">Maximum</string>
+    <string name="speed_compat_text">Like Macrorify: each look at the screen takes about 25 ms, as it does there. Scripts written for Macrorify often count loop rounds as time, so this keeps them behaving the same. Applies from the next Run.</string>
+    <string name="speed_max_text">Maximum: screen reads take no extra time, so loops run several times faster than in Macrorify. Best for scripts written for this app. Applies from the next Run.</string>
+    <string name="howto_title">How it works</string>
+    <string name="howto_text">1. Press Start console. A floating  &gt;_  icon appears.\n2. Open the app you want to automate and tap the icon: the console opens.\n3. Paste your script and press Run. The console folds away so the script can see and touch the screen.\n4. Tap the icon again to reopen the console, read the log or press Stop. Holding the icon also stops the script.</string>
+
+    <string name="need_overlay">Allow \"Display over other apps\" first</string>
+    <string name="capture_denied">Screen sharing was not allowed, so the console was not started</string>
+    <string name="console_started">Console started — tap the floating icon</string>
+    <string name="touch_off_warning">Touch control is off: scripts will not be able to click</string>
+
+    <string name="touch_service_label">RPA Console touch control</string>
+    <string name="touch_service_description">Performs the taps and swipes requested by scripts you run in RPA Console. It does not read screen content and collects no data.</string>
+    <string name="touch_service_summary">Lets your scripts tap and swipe</string>
+
+    <string name="channel_name">Console</string>
+    <string name="notif_title">RPA Console is running</string>
+    <string name="notif_text_idle">Tap the floating icon to open the console</string>
+    <string name="notif_text_running">A script is running</string>
+    <string name="notif_stop_script">Stop script</string>
+    <string name="notif_exit">Exit</string>
+
+    <string name="run">Run</string>
+    <string name="stop_script">Stop</string>
+    <string name="paste">Paste</string>
+    <string name="clear">Clear</string>
+    <string name="undo">Undo</string>
+    <string name="tab_log">Log</string>
+    <string name="tab_script">Script</string>
+    <string name="editor_hint">Paste your script here, then press Run</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_running">Running…</string>
+    <string name="status_starting">Starting…</string>
+    <string name="log_empty">Script output and errors appear here.</string>
+    <string name="clipboard_empty">Nothing to paste — copy your script first</string>
+    <string name="nothing_to_run">The console is empty — paste a script first</string>
+    <string name="script_running_toast">Script running — tap the icon to open the console, hold it to stop</string>
+    <string name="exit_console">Close console</string>
+    <string name="hide_console">Hide</string>
+</resources>

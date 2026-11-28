@@ -1,1 +1,166 @@
-# RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP
+# RPA Console
+
+[![Build](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/actions/workflows/build.yml/badge.svg)](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/actions/workflows/build.yml)
+
+**[⬇ Download RPA-Console.apk](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases/latest/download/RPA-Console.apk)**
+(latest version, Android 8.0 or newer) · [all releases](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases)
+
+An open-source Android app that runs automation scripts on top of any other app, in the style of
+the Macrorify console. Press **Start console**, a floating `>_` icon appears; tap it to open a
+console, paste a script, press **Run**.
+
+Scripts can read pixel colours from the screen, tap and swipe, draw text on screen, and read text
+(OCR). The scripting language follows Macrorify's EMScript, so scripts written for it — `fun`,
+`var`, `Point`, `Color.getAll`, `click`, `CParam`, `OnScreenText`, `Region.readAsNumber` … — run
+unchanged.
+
+The app works fully offline: it does not request the internet permission.
+
+## Install
+
+1. On your phone, tap
+   [Download RPA-Console.apk](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases/latest/download/RPA-Console.apk).
+2. Open the downloaded file and allow your browser or file manager to install apps when asked.
+   If Play Protect asks, choose to install anyway: the app is not from the Play Store.
+
+Requires Android 8.0 or newer.
+
+## One-time setup
+
+Open **RPA Console**. The main screen lists what it needs:
+
+| Permission | Why |
+| --- | --- |
+| **Display over other apps** | Shows the floating icon and console on top of other apps. |
+| **Touch control** (accessibility service) | Performs the taps and swipes your script asks for. It requests gesture access only — it does not read screen content. |
+| **Notifications** (optional) | Shows the "console is running" notification with Stop buttons. |
+
+On Android 13 and later the Touch control switch may be greyed out with *"Restricted setting"*,
+because the app was not installed from an app store. Tap **App info** on the main screen, then
+**⋮** in the top-right corner → **Allow restricted settings**, and switch Touch control on again.
+
+When you press **Start console**, Android asks to share your screen. Choose the **entire screen**.
+This is how scripts see pixel colours; nothing is recorded, stored or sent anywhere.
+
+## Using the console
+
+- **Tap the floating icon** to open the console; tap it again (or press Back) to close it. Drag the
+  icon to move it.
+- **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
+  seconds). The script is saved automatically.
+- A script can also be sent to the app: use **Share** on the text in any app (or open a `.txt`
+  file) and pick RPA Console, then tap **Load into console**.
+- **Run** starts the script. The console folds away so the script can see and touch the whole
+  screen; the icon turns green while it runs.
+- **Stop** ends the script. Holding the floating icon also stops it, without opening the console.
+- **Log** shows `print()` output and errors, with line and column. If a script fails, the console
+  reopens on the log.
+- **✕** (tap twice) closes the console and ends screen sharing.
+
+Drag the floating icon somewhere your script does not look: it is part of the screen, so a script
+reading pixels under it sees the icon, not the app. (Taps are fine — the icon steps aside for a
+script's tap.) While a script runs the screen is kept awake.
+
+### Script speed
+
+Scripts written for Macrorify often measure time by counting loop rounds, so they depend on how
+long a round takes there. The interpreter here is several times faster, so by default each look at
+the live screen (`Color.get`, `Color.getAll`, a text read) is paced to take about 25 ms, roughly
+what a screenshot costs in Macrorify. Choose **Maximum** on the main screen to remove that pacing
+for scripts written for this app. Reads from a `Cache.screen()` snapshot are never paced.
+
+### If something does not work
+
+- **No floating icon after Start** — check that "Display over other apps" is on. On Xiaomi, Redmi
+  and POCO phones also allow *Display pop-up windows while running in the background* (App info →
+  Other permissions).
+- **"Clicks and swipes need Touch control"** in the log — the accessibility service is off. Phones
+  switch it off when the app is force-stopped; turn it back on from the main screen.
+- **The console closed by itself** — Android ended the screen sharing (for example when the phone
+  was locked, on Android 15 and later, or when sharing was stopped from the status bar). Press
+  Start console again. The recording indicator in the status bar is normal while the console runs.
+- **A script reads wrong colours** — something is covering that part of the screen: the floating
+  icon, the console, or a label the script drew itself.
+
+## Script language
+
+```
+// variables, functions, arrays
+var points = [];
+fun add(x, y) { points.push(Point(x, y)); }
+add(540, 1200);
+
+// a label you can tap to start and stop
+var button = OnScreenText(40, 200);
+button.setTextSize(22); button.setText(" START "); button.clickable(true); button.show();
+
+var on = false;
+while (true) {
+  if (button.getClickState() == 1) { on = !on; }
+  if (on) {
+    var c = Color.get(points[0]);
+    if (c != null and c.red() > 200) { click(points[0], CParam(1, 40, 0, 50)); }
+  }
+  wait(50);
+}
+```
+
+Language: `var`, `fun`, `if`/`else`, `while`, `for`, `do … while`, `for (var x : array)`, `break`,
+`continue`, `return`, `and`/`or`/`!` (also `&&`/`||`), `? :`, `+= -= *= /= %=`, `++ --`, lambdas
+(`(a, b) => a + b`), classes (`class`, `init`, `this`, `static`), `//` and `/* */` comments.
+Numbers are floating point (`7 / 2` is `3.5`); only `null` and `false` are falsy.
+
+| | |
+| --- | --- |
+| Screen | `Color.get(point)`, `Color.getAll(points \| region)`, `color.red()/green()/blue()/alpha()`, `color.isSame(other)`, `Color("#RRGGBB")`, `Cache.screen()/screenRefresh()/screenOff()`, `Env.deviceW()/deviceH()` |
+| Touch | `click(point, repeat \| CParam)`, `CParam(repeat, hold, delay, waitNext, random)` and `CParam.hold(40).waitNext(50)`, `swipe(points, repeat \| SParam)`, `Touch.down/move/up` |
+| Text on screen | `OnScreenText(x, y, w, h)` with `setText`, `setTextSize`, `setTextColor`, `setBackgroundColor`, `clickable`, `show`, `hidden`, `off`, `getClickState`; `region.highlight(color)` |
+| Reading text | `Region(x, y, w, h).readAsString(tparam)`, `readAsNumber(tparam, default)`, `read(tparam)`; `TParam.whitelist("0123456789")`, `.blacklist`, `.scale`, `.segMode` |
+| Values | `Point(x, y)` (`getX`, `getY`, `offset`), `Region` (`getX/Y/W/H`, `getMiddlePoint`), arrays (`push`, `pop`, `removeAt`, `size`, …), strings (`charAt`, `length`, `subString`, `indexOf`, `split`, `replace`, …), `Map()` |
+| Helpers | `wait(ms)`, `print(...)`, `Math.*`, `Num.parse`, `Str.format/join`, `Sys.toast/stop/currentTime/elapsedTime`, `Stopwatch`, `Clipboard` |
+
+Not supported: image templates (`Template`, `Region.find/click("name")`), settings screens, files.
+Scripts that use them get a clear error naming the missing feature.
+
+Coordinates are real screen pixels, as in Macrorify when the macro and the device have the same
+resolution.
+
+## Build from source
+
+```
+./gradlew :engine:test          # interpreter tests (plain JVM)
+./gradlew :app:assembleRelease  # APK in app/build/outputs/apk/release/
+```
+
+Needs JDK 17+ and the Android SDK (platform 35). The project has two modules:
+
+- `engine/` — the script interpreter, pure Kotlin with no Android dependencies. Scripts are
+  compiled to a tree with variables resolved to slots, so pixel-heavy loops stay fast. Its tests
+  include a differential test that runs scripts both in the interpreter and, transpiled, in
+  Node.js, and requires identical behaviour.
+- `app/` — the Android app: screen mirror (MediaProjection), touch injection (accessibility
+  gestures), overlays, OCR (ML Kit's bundled on-device model) and the floating console.
+
+CI (`.github/workflows/build.yml`) builds the APK, runs the tests and drives the built APK end to
+end on emulators running Android 10, 12, 14 and 16 (`tools/e2e/run_e2e.py`). Every run keeps the
+APK as a workflow artifact.
+
+Releases: when a commit lands on `main`, CI publishes the APK as release `v<version>`, where the
+version is `rpaVersionName` in `gradle.properties` — once per version, so raise that number to
+publish the next one. Pushing a tag such as `v1.1.0` publishes that version as well. The download
+link at the top of this page always points at the newest release.
+
+### Signing
+
+Builds are signed with `keystore/rpa-console.jks`, whose password is in `app/build.gradle.kts`.
+That key is public on purpose, so that anyone's build installs over anyone else's. It also means an
+APK signed with it is not proof of where it came from: install builds only from a source you trust.
+To sign with a private key, set `RPA_KEYSTORE_FILE`, `RPA_KEYSTORE_PASSWORD`, `RPA_KEY_ALIAS` and
+`RPA_KEY_PASSWORD` when building (existing installs must be uninstalled once when the key changes).
+
+Script output is also written to logcat under the tag `RpaScript` (`adb logcat -s RpaScript`).
+
+## Licence
+
+[MIT](LICENSE). Text recognition uses Google's ML Kit, which is included as a library under
+Google's own terms; everything else in the app is this repository's code.
