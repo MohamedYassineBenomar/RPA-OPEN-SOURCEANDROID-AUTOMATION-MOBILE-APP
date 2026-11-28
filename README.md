@@ -1,5 +1,10 @@
 # RPA Console
 
+[![Build](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/actions/workflows/build.yml/badge.svg)](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/actions/workflows/build.yml)
+
+**[⬇ Download RPA-Console.apk](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases/latest/download/RPA-Console.apk)**
+(latest version, Android 8.0 or newer) · [all releases](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases)
+
 An open-source Android app that runs automation scripts on top of any other app, in the style of
 the Macrorify console. Press **Start console**, a floating `>_` icon appears; tap it to open a
 console, paste a script, press **Run**.
@@ -13,8 +18,10 @@ The app works fully offline: it does not request the internet permission.
 
 ## Install
 
-1. On your phone, open the [latest release](../../releases/latest) and download the `.apk` file.
+1. On your phone, tap
+   [Download RPA-Console.apk](https://github.com/MohamedYassineBenomar/RPA-OPEN-SOURCEANDROID-AUTOMATION-MOBILE-APP/releases/latest/download/RPA-Console.apk).
 2. Open the downloaded file and allow your browser or file manager to install apps when asked.
+   If Play Protect asks, choose to install anyway: the app is not from the Play Store.
 
 Requires Android 8.0 or newer.
 
@@ -140,7 +147,8 @@ APK as a workflow artifact.
 
 Releases: when a commit lands on `main`, CI publishes the APK as release `v<version>`, where the
 version is `rpaVersionName` in `gradle.properties` — once per version, so raise that number to
-publish the next one. Pushing a tag such as `v1.1.0` publishes that version as well.
+publish the next one. Pushing a tag such as `v1.1.0` publishes that version as well. The download
+link at the top of this page always points at the newest release.
 
 ### Signing
 
@@ -151,3 +159,8 @@ To sign with a private key, set `RPA_KEYSTORE_FILE`, `RPA_KEYSTORE_PASSWORD`, `R
 `RPA_KEY_PASSWORD` when building (existing installs must be uninstalled once when the key changes).
 
 Script output is also written to logcat under the tag `RpaScript` (`adb logcat -s RpaScript`).
+
+## Licence
+
+[MIT](LICENSE). Text recognition uses Google's ML Kit, which is included as a library under
+Google's own terms; everything else in the app is this repository's code.

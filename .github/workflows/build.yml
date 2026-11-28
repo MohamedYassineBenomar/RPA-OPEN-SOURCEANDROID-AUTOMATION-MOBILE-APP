@@ -1,16 +1,17 @@
 name: Build
 
-# Every push: unit tests, a release APK, and an end-to-end run of that APK on emulators.
+# For every pull request and every commit on main: unit tests, a release APK, and an end-to-end
+# run of that APK on emulators.
 # On main, the APK is also published as a GitHub release for the version in gradle.properties
 # (once per version). Pushing a tag like v1.2.0 publishes that version too.
 
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "LICENSE"]
   workflow_dispatch:
 
 concurrency:
@@ -61,13 +62,14 @@ jobs:
       - name: Build APK
         run: |
           tools/ci/gradle-retry.sh :app:assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "RPA-Console-${RPA_VERSION_NAME}.apk"
-          ls -l RPA-Console-*.apk
+          # One fixed file name, so the README can link straight to the newest download.
+          cp app/build/outputs/apk/release/app-release.apk RPA-Console.apk
+          ls -l RPA-Console.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: RPA-Console-apk
-          path: RPA-Console-*.apk
+          path: RPA-Console.apk
           if-no-files-found: error
 
   e2e:
@@ -140,11 +142,16 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           tag="v$VERSION"
-          apk="RPA-Console-$VERSION.apk"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists. Raise rpaVersionName in gradle.properties to publish a new one."
             exit 0
           fi
-          gh release create "$tag" "$apk" --target "$GITHUB_SHA" \
-            --title "RPA Console $VERSION" \
-            --notes "Download **$apk** on your Android phone and open it to install (Android 8.0 or newer). See the README for the one-time permission setup."
+          cat > notes.md <<EOF
+          **Install:** download \`RPA-Console.apk\` below on your Android phone (Android 8.0 or newer) and open it. If Play Protect asks, choose to install anyway.
+
+          **First launch:** allow *Display over other apps*, switch on *Touch control* (on Android 13 and later you may first need App info → ⋮ → *Allow restricted settings*), then press **Start console** and share the entire screen.
+
+          Tap the floating icon to open the console, paste a script and press **Run**. The [README](https://github.com/$GH_REPO#readme) has the full guide and the script reference.
+          EOF
+          gh release create "$tag" RPA-Console.apk --target "$GITHUB_SHA" \
+            --title "RPA Console $VERSION" --notes-file notes.md
