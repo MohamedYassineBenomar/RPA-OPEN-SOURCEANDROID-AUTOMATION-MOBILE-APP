@@ -157,6 +157,52 @@ class ScriptLibraryTest {
         assertTrue(lib.projects().single().scripts.isEmpty())
     }
 
+    @Test
+    fun linkedVersionsKeepTheirFileAndFollowIt() {
+        val lib = lib()
+        val p = lib.createProject("P")
+        val uri = "content://com.example.files/document/farm.txt"
+        val s = lib.createScript(p.id, "Farm", "print(1);", "From farm.txt", uri, "farm.txt")
+        val v1 = lib.script(s.ref)!!.versions.single()
+        assertTrue(v1.linked)
+        assertEquals(uri, v1.link)
+        assertEquals("farm.txt", v1.linkName)
+
+        // The file changed: the saved copy follows it, without a new version.
+        assertTrue(lib.refreshLinkedCopy(s.ref, 1, "print(2);"))
+        assertFalse("same code is not rewritten", lib.refreshLinkedCopy(s.ref, 1, "print(2);"))
+        assertEquals("print(2);", lib.code(s.ref, 1))
+        assertEquals(1, lib.script(s.ref)!!.versions.size)
+
+        // A note change keeps the link; a reopened library still sees it.
+        assertTrue(lib.setNote(s.ref, 1, "map 2"))
+        val again = lib().script(s.ref)!!.versions.single()
+        assertEquals(uri, again.link)
+        assertEquals("map 2", again.note)
+        assertEquals(setOf(uri), lib.linkedFiles())
+
+        // Unlinked, it is an ordinary saved version again.
+        assertTrue(lib.setLink(s.ref, 1, "", ""))
+        val plain = lib.script(s.ref)!!.versions.single()
+        assertFalse(plain.linked)
+        assertEquals("", plain.linkName)
+        assertFalse("unlinked versions never change", lib.refreshLinkedCopy(s.ref, 1, "print(3);"))
+        assertEquals("print(2);", lib.code(s.ref, 1))
+        assertTrue(lib.linkedFiles().isEmpty())
+    }
+
+    @Test
+    fun aNewVersionCanBeLinkedAndAnOldOneLinkedLater() {
+        val lib = lib()
+        val s = lib.createScript(lib.createProject("P").id, "S", "a")
+        assertEquals(Saved(2, true), lib.saveVersion(s.ref, "b", "From b.txt", "content://x/b", "b.txt"))
+        assertTrue(lib.script(s.ref)!!.versions.first { it.number == 2 }.linked)
+        assertFalse(lib.script(s.ref)!!.versions.first { it.number == 1 }.linked)
+        assertTrue(lib.setLink(s.ref, 1, "content://x/a", "a.txt"))
+        assertEquals("a.txt", lib.script(s.ref)!!.versions.first { it.number == 1 }.linkName)
+        assertFalse(lib.setLink(s.ref, 7, "content://x/c", "c.txt"))
+    }
+
     private fun ScriptLibrary.createScript(p: ScriptLibrary.Project, name: String, code: String) =
         createScript(p.id, name, code)
 

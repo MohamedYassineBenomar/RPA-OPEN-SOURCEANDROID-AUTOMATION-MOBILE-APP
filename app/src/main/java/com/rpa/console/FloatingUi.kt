@@ -373,6 +373,8 @@ class FloatingUi(private val service: ConsoleService) {
             setTab(Tab.LIBRARY)
         }
         v.findViewById<View>(R.id.btnSave).setOnClickListener { onSave() }
+        v.findViewById<View>(R.id.btnTop).setOnClickListener { jumpTo(false) }
+        v.findViewById<View>(R.id.btnBottom).setOnClickListener { jumpTo(true) }
         v.findViewById<View>(R.id.btnHide).visibility = View.GONE
         v.findViewById<View>(R.id.btnExit).setOnClickListener {
             val now = SystemClock.uptimeMillis()
@@ -430,9 +432,44 @@ class FloatingUi(private val service: ConsoleService) {
             loaded = null
             Library.setLoaded(service, null)
         }
-        loadedCode = loaded?.let { lib.code(it.ref, it.version) }
+        // What the editor was loaded with is kept: a version linked to a text file may have been
+        // refreshed on disk since, and the editor still shows the code it was loaded with.
+        val stored = loaded?.let { lib.code(it.ref, it.version) }
+        if (stored == null) loadedCode = null else if (loadedCode == null) loadedCode = stored
         loadedLabel = loaded?.let { Library.label(lib, it) }
         refreshEdited()
+    }
+
+    /** A version linked to a text file runs what the file holds now, unless the editor was changed. */
+    private fun refreshLinked() {
+        val l = loaded ?: return
+        if (edited) return
+        val lib = Library.get(service)
+        val v = lib.script(l.ref)?.versions?.firstOrNull { it.number == l.version } ?: return
+        if (!v.linked) return
+        val read = Library.codeFor(service, lib, l.ref, l.version) ?: return
+        if (read.text != editor.text.toString()) setEditor(read.text, l, read.text)
+        read.message?.let { appendLog(it) }
+    }
+
+    /** Puts the cursor at the very start or end of the script, and shows that part of it. */
+    private fun jumpTo(end: Boolean) {
+        if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
+        val at = if (end) editor.length() else 0
+        editor.requestFocus()
+        editor.setSelection(at)
+        editor.post {
+            if (end) {
+                val layout = editor.layout
+                if (layout != null) {
+                    val bottom = layout.height + editor.totalPaddingTop + editor.totalPaddingBottom - editor.height
+                    editor.scrollTo(0, Math.max(0, bottom))
+                }
+                editor.bringPointIntoView(at)
+            } else {
+                editor.scrollTo(0, 0)
+            }
+        }
     }
 
     private fun refreshEdited() {
@@ -579,6 +616,7 @@ class FloatingUi(private val service: ConsoleService) {
 
     private fun onRun() {
         if (running) return
+        refreshLinked()
         val text = editor.text.toString()
         if (text.isBlank()) {
             setIdleStatus(service.getString(R.string.nothing_to_run), true)
@@ -722,8 +760,10 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private fun openVersion(s: ScriptLibrary.Script, number: Int) {
-        val code = Library.get(service).code(s.ref, number) ?: return
+        val read = Library.codeFor(service, Library.get(service), s.ref, number) ?: return
+        val code = read.text
         if (!mayReplaceEditor("open/${s.id}/$number", code)) return
+        read.message?.let { appendLog(it) }
         loadVersion(Library.Loaded(s.ref, number), code)
         tell("Opened ${loadedLabel ?: s.name}", false)
     }
@@ -734,8 +774,10 @@ class FloatingUi(private val service: ConsoleService) {
             tell("A script is already running — stop it first", true)
             return
         }
-        val code = Library.get(service).code(s.ref, number) ?: return
+        val read = Library.codeFor(service, Library.get(service), s.ref, number) ?: return
+        val code = read.text
         if (!mayReplaceEditor("run/${s.id}/$number", code)) return
+        read.message?.let { appendLog(it) }
         loadVersion(Library.Loaded(s.ref, number), code)
         onRun()
     }
@@ -826,7 +868,10 @@ class FloatingUi(private val service: ConsoleService) {
                 if (inEditor) "in the editor" else null,
             )
             val title = "v${v.number}" + if (badges.isEmpty()) "" else "  ·  " + badges.joinToString("  ·  ")
-            val detail = listOfNotNull(Library.ago(v.saved).toString(), Library.size(v.length), v.note.ifBlank { null }).joinToString(" · ")
+            val detail = listOfNotNull(
+                if (v.linked) "🔗 ${v.linkName}" else null,
+                Library.ago(v.saved).toString(), Library.size(v.length), v.note.ifBlank { null },
+            ).joinToString(" · ")
             itemRow(title, detail, inEditor, "Run v${v.number}", { runVersion(s, v.number) }) { openVersion(s, v.number) }
         }
         noteRow("Tap a version to open it in the editor. ▶ runs it. Save in the editor adds a new version.")

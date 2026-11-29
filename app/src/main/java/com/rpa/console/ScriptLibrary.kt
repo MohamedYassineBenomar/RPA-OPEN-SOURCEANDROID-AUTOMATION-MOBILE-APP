@@ -13,10 +13,13 @@ import kotlin.random.Random
  *     <root>/<project id>/project.properties            name, created
  *     <root>/<project id>/<script id>/script.properties  name, created, pinned version, next number
  *     <root>/<project id>/<script id>/v<n>.txt           the code of version n
- *     <root>/<project id>/<script id>/v<n>.properties    when version n was saved, and its note
+ *     <root>/<project id>/<script id>/v<n>.properties    when version n was saved, its note, and
+ *                                                        the text file it is linked to, if any
  *
- * A saved version never changes: editing a script means saving a new version. Folder names are
- * ids, so renaming never moves files. Only java.io is used, so this class is tested on the JVM.
+ * A saved version never changes: editing a script means saving a new version. The exception is a
+ * version linked to a text file: it follows that file, and its saved copy is refreshed from it.
+ * Folder names are ids, so renaming never moves files. Only java.io is used, so this class is
+ * tested on the JVM; reading linked files is the app's job.
  */
 class ScriptLibrary(val root: File) {
 
@@ -46,7 +49,18 @@ class ScriptLibrary(val root: File) {
         val updated: Long get() = latest?.saved ?: created
     }
 
-    class Version(val number: Int, val saved: Long, val note: String, val length: Long)
+    class Version(
+        val number: Int,
+        val saved: Long,
+        val note: String,
+        val length: Long,
+        /** Where the linked text file is (an Android content URI), or "" when not linked. */
+        val link: String = "",
+        /** The linked file's name, for display. */
+        val linkName: String = "",
+    ) {
+        val linked: Boolean get() = link.isNotEmpty()
+    }
 
     /** What [saveVersion] did: [created] is false when the code was the same as the newest version. */
     data class Saved(val number: Int, val created: Boolean)
@@ -118,16 +132,18 @@ class ScriptLibrary(val root: File) {
 
     // ----- scripts ------------------------------------------------------------------------------
 
-    /** Creates a script whose first version is [code]. */
+    /** Creates a script whose first version is [code], optionally linked to a text file. */
     @Synchronized
-    fun createScript(projectId: String, name: String, code: String, note: String = ""): Script {
+    fun createScript(
+        projectId: String, name: String, code: String, note: String = "", link: String = "", linkName: String = "",
+    ): Script {
         val p = project(projectId) ?: throw IOException("no such project")
         val id = newId(File(root, projectId))
         val dir = File(File(root, projectId), id)
         if (!dir.mkdirs()) throw IOException("could not create $dir")
         val now = System.currentTimeMillis()
         writeScriptProps(dir, unique(clean(name), p.scripts.map { it.name }), now, pinned = 0, next = 2)
-        writeVersion(dir, 1, code, note, now)
+        writeVersion(dir, 1, code, note, now, link, linkName)
         return readScript(projectId, dir) ?: throw IOException("could not read the new script")
     }
 
@@ -158,25 +174,53 @@ class ScriptLibrary(val root: File) {
 
     // ----- versions -----------------------------------------------------------------------------
 
-    /** Saves [code] as the script's next version, unless it is identical to the newest one. */
+    /**
+     * Saves [code] as the script's next version, unless it is identical to the newest one. The new
+     * version can be linked to a text file ([link], [linkName]).
+     */
     @Synchronized
-    fun saveVersion(ref: Ref, code: String, note: String = ""): Saved {
+    fun saveVersion(ref: Ref, code: String, note: String = "", link: String = "", linkName: String = ""): Saved {
         val s = script(ref) ?: throw IOException("no such script")
         val latest = s.latest
         if (latest != null && code(ref, latest.number) == code) return Saved(latest.number, false)
         val n = nextNumber(ref)
         val now = System.currentTimeMillis()
-        writeVersion(scriptDir(ref), n, code, note, now)
+        writeVersion(scriptDir(ref), n, code, note, now, link, linkName)
         writeScriptProps(scriptDir(ref), s.name, s.created, s.pinned, n + 1)
         return Saved(n, true)
     }
 
     @Synchronized
     fun setNote(ref: Ref, number: Int, note: String): Boolean {
-        val v = script(ref)?.versions?.firstOrNull { it.number == number } ?: return false
-        writeProps(versionFile(ref, number, ".properties"), mapOf("saved" to v.saved.toString(), "note" to note.trim()))
+        val v = version(ref, number) ?: return false
+        writeVersionMeta(scriptDir(ref), number, v.saved, note, v.link, v.linkName)
         return true
     }
+
+    /** Links a version to a text file, or unlinks it when [link] is empty. The code is not changed. */
+    @Synchronized
+    fun setLink(ref: Ref, number: Int, link: String, linkName: String): Boolean {
+        val v = version(ref, number) ?: return false
+        writeVersionMeta(scriptDir(ref), number, v.saved, v.note, link, if (link.isEmpty()) "" else linkName)
+        return true
+    }
+
+    /**
+     * Replaces the saved copy of a linked version with what its file holds now. Returns false (and
+     * changes nothing) when the version is not linked or the code is the same.
+     */
+    @Synchronized
+    fun refreshLinkedCopy(ref: Ref, number: Int, code: String): Boolean {
+        val v = version(ref, number) ?: return false
+        if (!v.linked || code(ref, number) == code) return false
+        writeAtomically(versionFile(ref, number, ".txt"), code.toByteArray(Charsets.UTF_8))
+        return true
+    }
+
+    /** Every file a version is linked to, so the app knows which file permissions it still needs. */
+    @Synchronized
+    fun linkedFiles(): Set<String> =
+        projects().flatMap { p -> p.scripts.flatMap { s -> s.versions.filter { it.linked }.map { it.link } } }.toSet()
 
     /** Deletes one version. The last remaining version cannot be deleted: delete the script instead. */
     @Synchronized
@@ -190,6 +234,8 @@ class ScriptLibrary(val root: File) {
     }
 
     // ----- files --------------------------------------------------------------------------------
+
+    private fun version(ref: Ref, number: Int): Version? = script(ref)?.versions?.firstOrNull { it.number == number }
 
     private fun scriptDir(ref: Ref) = File(File(root, ref.projectId), ref.scriptId)
 
@@ -216,7 +262,10 @@ class ScriptLibrary(val root: File) {
         val versions = versionNumbers(dir).sortedDescending().map { n ->
             val meta = readProps(File(dir, "v$n.properties"))
             val code = File(dir, "v$n.txt")
-            Version(n, meta?.long("saved") ?: code.lastModified(), meta?.getProperty("note") ?: "", code.length())
+            Version(
+                n, meta?.long("saved") ?: code.lastModified(), meta?.getProperty("note") ?: "", code.length(),
+                meta?.getProperty("link") ?: "", meta?.getProperty("link_name") ?: "",
+            )
         }
         return Script(
             projectId, dir.name, props.getProperty("name") ?: "Script", props.long("created"),
@@ -234,9 +283,18 @@ class ScriptLibrary(val root: File) {
         )
     }
 
-    private fun writeVersion(dir: File, n: Int, code: String, note: String, saved: Long) {
+    private fun writeVersion(dir: File, n: Int, code: String, note: String, saved: Long, link: String, linkName: String) {
         writeAtomically(File(dir, "v$n.txt"), code.toByteArray(Charsets.UTF_8))
-        writeProps(File(dir, "v$n.properties"), mapOf("saved" to saved.toString(), "note" to note.trim()))
+        writeVersionMeta(dir, n, saved, note, link, linkName)
+    }
+
+    private fun writeVersionMeta(dir: File, n: Int, saved: Long, note: String, link: String, linkName: String) {
+        val values = linkedMapOf("saved" to saved.toString(), "note" to note.trim())
+        if (link.isNotEmpty()) {
+            values["link"] = link
+            values["link_name"] = linkName
+        }
+        writeProps(File(dir, "v$n.properties"), values)
     }
 
     private fun writeProps(file: File, values: Map<String, String>) {

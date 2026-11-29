@@ -26,10 +26,16 @@ class LibraryActivity : Activity() {
     private var scriptId: String? = null
     private var playMessage: String? = null
 
+    // What a text file being picked is for: a new script in a project, a new version, or a link.
+    private var pickFor: String? = null
+    private var pickVersion = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lib = Library.get(this)
         ui = Views(this)
+        pickFor = savedInstanceState?.getString(STATE_PICK_FOR)
+        pickVersion = savedInstanceState?.getInt(STATE_PICK_VERSION) ?: 0
         projectId = intent.getStringExtra(EXTRA_PROJECT)
         scriptId = intent.getStringExtra(EXTRA_SCRIPT)
         list = ui.column(20)
@@ -112,6 +118,7 @@ class LibraryActivity : Activity() {
                     resources.getQuantityString(R.plurals.delete_project_text, p.scripts.size, p.scripts.size),
                 ) {
                     lib.deleteProject(p.id)
+                    Library.releaseUnusedAccess(this, lib)
                     if (projectId == p.id) finish() else render()
                 }
             }
@@ -125,6 +132,7 @@ class LibraryActivity : Activity() {
         header(p.name, resources.getQuantityString(R.plurals.scripts, p.scripts.size, p.scripts.size))
         add(ui.row(
             ui.button(getString(R.string.new_script), Views.Kind.PRIMARY) { newScript(p) },
+            ui.button(getString(R.string.from_file)) { pickFile(PICK_NEW_SCRIPT, 0) },
             ui.button(getString(R.string.more)) { projectMenu(p) },
         ))
         add(ui.space(14))
@@ -180,6 +188,7 @@ class LibraryActivity : Activity() {
                     resources.getQuantityString(R.plurals.delete_script_text, s.versions.size, s.versions.size),
                 ) {
                     lib.deleteScript(s.ref)
+                    Library.releaseUnusedAccess(this, lib)
                     if (scriptId == s.id) finish() else render()
                 }
             }
@@ -203,6 +212,7 @@ class LibraryActivity : Activity() {
         }
         add(ui.row(
             ui.button(getString(R.string.new_version)) { newVersion(s) },
+            ui.button(getString(R.string.from_file)) { pickFile(PICK_NEW_VERSION, 0) },
             ui.button(getString(R.string.more)) { scriptMenu(s) },
         ))
         add(ui.space(14))
@@ -215,6 +225,7 @@ class LibraryActivity : Activity() {
             val texts = ui.column().apply {
                 addView(ui.text("v${v.number}" + if (badges.isEmpty()) "" else "   $badges", 15f, R.color.text, bold = true))
                 addView(ui.text("${Library.ago(v.saved)} · ${Library.size(v.length)}", 12f))
+                if (v.linked) addView(ui.text("🔗 " + getString(R.string.linked_to, v.linkName), 12f, R.color.blue))
                 if (v.note.isNotBlank()) addView(ui.text(v.note, 13f, R.color.text).apply { setTypeface(typeface, Typeface.ITALIC) })
             }
             texts.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -252,47 +263,60 @@ class LibraryActivity : Activity() {
 
     private fun versionMenu(s: ScriptLibrary.Script, v: ScriptLibrary.Version) {
         val pinnedHere = s.pinned == v.number
-        val actions = listOf(
-            getString(R.string.play_version, v.number),
-            if (pinnedHere) getString(R.string.unpin) else getString(R.string.pin, v.number),
-            getString(R.string.view_code),
-            getString(R.string.copy_code),
-            getString(R.string.edit_note),
-            getString(R.string.delete_version),
-        )
-        choose("v${v.number}", actions) { i ->
-            when (i) {
-                0 -> play(s, v.number)
-                1 -> safely {
+        val actions = buildList<Pair<String, () -> Unit>> {
+            add(getString(R.string.play_version, v.number) to { play(s, v.number) })
+            add((if (pinnedHere) getString(R.string.unpin) else getString(R.string.pin, v.number)) to {
+                safely {
                     lib.pin(s.ref, if (pinnedHere) 0 else v.number)
                     render()
                 }
-                2 -> viewCode(s, v)
-                3 -> {
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText(s.name, lib.code(s.ref, v.number) ?: ""))
-                    toast(getString(R.string.copied))
-                }
-                4 -> askName(getString(R.string.edit_note), v.note, getString(R.string.save), allowEmpty = true) {
+            })
+            add(getString(R.string.view_code) to { viewCode(s, v) })
+            add(getString(R.string.copy_code) to {
+                val code = Library.codeFor(this@LibraryActivity, lib, s.ref, v.number)
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(s.name, code?.text ?: ""))
+                toast(code?.message ?: getString(R.string.copied))
+            })
+            add(getString(R.string.edit_note) to {
+                askName(getString(R.string.edit_note), v.note, getString(R.string.save), allowEmpty = true) {
                     safely {
                         lib.setNote(s.ref, v.number, it)
                         render()
                     }
                 }
-                5 -> if (s.versions.size <= 1) {
+            })
+            add((if (v.linked) getString(R.string.change_link) else getString(R.string.link_file)) to {
+                pickFile(PICK_LINK, v.number)
+            })
+            if (v.linked) {
+                add(getString(R.string.unlink_file) to {
+                    safely {
+                        lib.setLink(s.ref, v.number, "", "")
+                        Library.releaseUnusedAccess(this@LibraryActivity, lib)
+                        toast(getString(R.string.unlinked, v.number))
+                        render()
+                    }
+                })
+            }
+            add(getString(R.string.delete_version) to {
+                if (s.versions.size <= 1) {
                     toast(getString(R.string.last_version))
                 } else {
                     confirm(getString(R.string.delete_version_q, v.number), getString(R.string.delete_version_text)) {
                         lib.deleteVersion(s.ref, v.number)
+                        Library.releaseUnusedAccess(this@LibraryActivity, lib)
                         render()
                     }
                 }
-            }
+            })
         }
+        choose("v${v.number}", actions.map { it.first }) { i -> actions[i].second() }
     }
 
     private fun viewCode(s: ScriptLibrary.Script, v: ScriptLibrary.Version) {
-        val code = lib.code(s.ref, v.number) ?: return
+        val read = Library.codeFor(this, lib, s.ref, v.number) ?: return
+        read.message?.let { toast(it) }
+        val code = read.text
         val shown = if (code.length > 100_000) code.take(100_000) + "\n…" else code
         val body = ScrollView(this).apply {
             addView(ui.text(shown, 12f, R.color.text).apply {
@@ -313,7 +337,11 @@ class LibraryActivity : Activity() {
 
     /** Loads the version into the console and makes sure the console is on screen. */
     private fun play(s: ScriptLibrary.Script, number: Int) {
-        val code = lib.code(s.ref, number) ?: return
+        // Asked before reading a linked file, which refreshes the saved copy the check compares with.
+        val unsaved = ConsoleService.unsavedLabel(this)
+        val read = Library.codeFor(this, lib, s.ref, number) ?: return
+        read.message?.let { toast(it) }
+        val code = read.text
         val loaded = Library.Loaded(s.ref, number)
         val replace = {
             ConsoleService.loadFromLibrary(this, loaded, code)
@@ -327,7 +355,6 @@ class LibraryActivity : Activity() {
                 ConsoleStarter.request(this)
             }
         }
-        val unsaved = ConsoleService.unsavedLabel(this)
         if (unsaved != null && !(Library.loaded(this) == loaded && ScriptStore.load(this) == code)) {
             confirm(getString(R.string.replace_unsaved_q), getString(R.string.replace_unsaved_text, unsaved)) { replace() }
         } else {
@@ -338,7 +365,84 @@ class LibraryActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_FILE) {
+            val uri = data?.data
+            val purpose = pickFor
+            pickFor = null
+            if (resultCode == RESULT_OK && uri != null && purpose != null) useFile(purpose, pickVersion, uri)
+            return
+        }
         ConsoleStarter.onResult(this, requestCode, resultCode, data, playMessage ?: getString(R.string.console_started))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_PICK_FOR, pickFor)
+        outState.putInt(STATE_PICK_VERSION, pickVersion)
+    }
+
+    // ----- text files -----------------------------------------------------------------------------
+
+    /** Opens Android's file picker for a text file; the answer arrives in onActivityResult. */
+    private fun pickFile(purpose: String, version: Int) {
+        pickFor = purpose
+        pickVersion = version
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/octet-stream", "application/javascript", "application/x-javascript"))
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_FILE)
+        } catch (e: android.content.ActivityNotFoundException) {
+            pickFor = null
+            toast(getString(R.string.no_file_picker))
+        }
+    }
+
+    /**
+     * Uses a picked text file: as a new script, a new version, or as the file an existing version
+     * follows. The file stays linked, so later edits to it are picked up, unless the place it came
+     * from does not allow that; then it is copied once.
+     */
+    private fun useFile(purpose: String, version: Int, uri: android.net.Uri) {
+        val pid = projectId ?: return
+        val text = try {
+            Library.readText(this, uri)
+        } catch (e: Exception) {
+            toast(getString(R.string.file_unreadable, e.message ?: e.javaClass.simpleName))
+            return
+        }
+        val name = Library.fileName(this, uri)
+        val linked = Library.keepAccess(this, uri)
+        val link = if (linked) uri.toString() else ""
+        val how = if (linked) getString(R.string.file_linked_hint, name) else getString(R.string.file_copied_hint, name)
+        safely {
+            when (purpose) {
+                PICK_NEW_SCRIPT -> {
+                    val s = lib.createScript(pid, name.substringBeforeLast('.').ifBlank { name }, text, getString(R.string.from_name, name), link, name)
+                    toast(getString(R.string.saved_as, "${s.name} v1") + " · " + how)
+                }
+                PICK_NEW_VERSION -> {
+                    val ref = ScriptLibrary.Ref(pid, scriptId ?: return@safely)
+                    val r = lib.saveVersion(ref, text, getString(R.string.from_name, name), link, name)
+                    if (!r.created && linked) lib.setLink(ref, r.number, link, name)
+                    toast((if (r.created) getString(R.string.saved_as, "v${r.number}") else getString(R.string.no_changes, r.number)) + " · " + how)
+                }
+                PICK_LINK -> {
+                    val ref = ScriptLibrary.Ref(pid, scriptId ?: return@safely)
+                    if (!linked) {
+                        toast(getString(R.string.cannot_link, name))
+                        return@safely
+                    }
+                    lib.setLink(ref, version, link, name)
+                    val changed = lib.refreshLinkedCopy(ref, version, text)
+                    toast(getString(if (changed) R.string.linked_updated else R.string.linked_same, version, name))
+                }
+            }
+            Library.releaseUnusedAccess(this, lib)
+            render()
+        }
     }
 
     // ----- small dialogs ------------------------------------------------------------------------
@@ -390,6 +494,12 @@ class LibraryActivity : Activity() {
     companion object {
         const val EXTRA_PROJECT = "project"
         const val EXTRA_SCRIPT = "script"
+        private const val REQUEST_FILE = 42
+        private const val PICK_NEW_SCRIPT = "new_script"
+        private const val PICK_NEW_VERSION = "new_version"
+        private const val PICK_LINK = "link"
+        private const val STATE_PICK_FOR = "pick_for"
+        private const val STATE_PICK_VERSION = "pick_version"
 
         fun open(context: Context) = context.startActivity(Intent(context, LibraryActivity::class.java))
     }

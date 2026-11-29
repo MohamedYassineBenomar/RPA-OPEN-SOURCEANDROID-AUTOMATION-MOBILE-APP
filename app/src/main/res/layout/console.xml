@@ -109,6 +109,24 @@
                 android:textColor="@color/text_dim"
                 android:textSize="12sp" />
 
+            <ImageView
+                android:id="@+id/btnTop"
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/to_top"
+                android:scaleType="center"
+                android:src="@drawable/ic_to_top" />
+
+            <ImageView
+                android:id="@+id/btnBottom"
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/to_bottom"
+                android:scaleType="center"
+                android:src="@drawable/ic_to_bottom" />
+
             <TextView
                 android:id="@+id/btnSave"
                 style="@style/BarButton"
