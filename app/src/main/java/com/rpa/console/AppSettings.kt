@@ -17,4 +17,17 @@ object AppSettings {
     fun setCaptureMs(context: Context, ms: Long) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_CAPTURE_MS, ms).apply()
     }
+
+    // Screen recording: off, one video per script run, or one video for the whole console session.
+    const val RECORD_OFF = 0
+    const val RECORD_RUNS = 1
+    const val RECORD_SESSION = 2
+    private const val KEY_RECORD = "record_mode"
+
+    fun recordMode(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_RECORD, RECORD_OFF)
+
+    fun setRecordMode(context: Context, mode: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_RECORD, mode).apply()
+    }
 }

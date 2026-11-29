@@ -116,6 +116,19 @@ computer) and link it to a version:
 Scripts are stored on the phone only, inside the app. Uninstalling the app deletes them; updating
 it keeps them.
 
+### Screen recording
+
+On the main screen, **Screen recording** can record the screen automatically into a video, saved
+in your gallery under **Movies → RPA Console** like any other video:
+
+- **Each run** — every script run gets its own video, from when the console folds away until just
+  after the script ends.
+- **Whole time** — one video from **Start console** until the console is closed.
+
+Scripts run normally while recording: the recording reuses the screen share the console already has,
+and on Android 10 and later each frame goes to the video without being copied. Videos have no
+sound. On Android 8 and 9 the app asks once for storage access to save them.
+
 ### Script speed
 
 Scripts written for Macrorify often measure time by counting loop rounds, so they depend on how

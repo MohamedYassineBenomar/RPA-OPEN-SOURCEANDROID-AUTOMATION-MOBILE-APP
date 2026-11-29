@@ -3,11 +3,13 @@ package com.rpa.console
 import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -89,7 +91,20 @@ class ScreenCapturer(
     }
 
     private fun newReader(w: Int, h: Int): ImageReader {
-        val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+        // On Android 10+ frames are also made readable by the graphics chip, so a screen recording can
+        // use them without copying (see ScreenRecorder). Scripts still read them as before.
+        val r = if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                ImageReader.newInstance(
+                    w, h, PixelFormat.RGBA_8888, 3,
+                    HardwareBuffer.USAGE_CPU_READ_OFTEN or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE,
+                )
+            } catch (e: RuntimeException) {
+                ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+            }
+        } else {
+            ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
+        }
         r.setOnImageAvailableListener({ onFrame(it) }, handler)
         return r
     }
@@ -117,6 +132,29 @@ class ScreenCapturer(
             latest = img
             if (bufIsLatest) buf = null
             lock.notifyAll()
+        }
+        record(img)
+    }
+
+    /** Set while the screen is being recorded: every new frame is also handed to it. */
+    @Volatile
+    var recorder: ScreenRecorder? = null
+    private var redrawPosted = false
+
+    /** Runs on this mirror's thread, which is also the only one that closes frames while running. */
+    private fun record(img: android.media.Image) {
+        val rec = recorder ?: return
+        if (!rec.recording) return
+        rec.onFrame(img) { delay ->
+            // A frame was skipped to keep about 30 per second: draw the newest one a little later.
+            if (!redrawPosted) {
+                redrawPosted = true
+                handler.postDelayed({
+                    redrawPosted = false
+                    val newest = synchronized(lock) { if (released) null else latest }
+                    if (newest != null) record(newest)
+                }, delay)
+            }
         }
     }
 

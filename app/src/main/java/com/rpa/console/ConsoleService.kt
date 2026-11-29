@@ -36,6 +36,8 @@ class ConsoleService : Service() {
     private var ui: FloatingUi? = null
     private var overlays: OverlayManager? = null
     private val ocr = OcrEngine()
+    private val recorder = ScreenRecorder(this)
+    private var scriptRunningNow = false
 
     private var interp: Interp? = null
     private var scriptThread: Thread? = null
@@ -73,6 +75,7 @@ class ConsoleService : Service() {
             projection = p
             val c = ScreenCapturer(this, p) { main.post { onCaptureEnded() } }
             c.start()
+            c.recorder = recorder
             capturer = c
         } catch (e: Exception) {
             Log.e(TAG, "could not start", e)
@@ -85,6 +88,10 @@ class ConsoleService : Service() {
         isRunning = true
         instance = this
         ocr.warmUp()
+        if (AppSettings.recordMode(this) == AppSettings.RECORD_SESSION) {
+            // Give the mirror a moment to deliver its first frame.
+            main.postDelayed({ startRecording() }, 600)
+        }
         if (TouchService.instance == null) {
             ui?.appendLog("Note: Touch control is off, so click() and swipe() will not work until you switch it on in the RPA Console app.")
         }
@@ -116,7 +123,10 @@ class ConsoleService : Service() {
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(if (scriptRunning) R.string.notif_text_running else R.string.notif_text_idle))
+            .setContentText(
+                getString(if (scriptRunning) R.string.notif_text_running else R.string.notif_text_idle) +
+                    if (recorder.recording) " · " + getString(R.string.notif_recording) else ""
+            )
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -125,6 +135,37 @@ class ConsoleService : Service() {
         }
         b.addAction(Notification.Action.Builder(null, getString(R.string.notif_exit), exit).build())
         return b.build()
+    }
+
+    // ----- screen recording ---------------------------------------------------------------------------
+
+    private val stopRunRecording = Runnable { stopRecording() }
+
+    /** Starts recording the screen into a video, if not already. Main thread. */
+    private fun startRecording() {
+        val c = capturer ?: return
+        main.removeCallbacks(stopRunRecording)
+        if (recorder.recording) return
+        val problem = recorder.start(c.width, c.height)
+        if (problem == null) {
+            emit("● " + getString(R.string.recording_started))
+        } else {
+            emit(getString(R.string.recording_failed, problem))
+            Toast.makeText(this, getString(R.string.recording_failed, problem), Toast.LENGTH_LONG).show()
+        }
+        updateNotification(scriptRunningNow)
+    }
+
+    /** Ends the video and saves it to the gallery. Main thread. */
+    private fun stopRecording() {
+        main.removeCallbacks(stopRunRecording)
+        if (!recorder.recording) return
+        val saved = recorder.stop()
+        if (saved != null) {
+            emit("■ " + getString(R.string.recording_saved, saved))
+            Toast.makeText(this, getString(R.string.recording_saved, saved), Toast.LENGTH_LONG).show()
+        }
+        updateNotification(scriptRunningNow)
     }
 
     private fun updateNotification(scriptRunning: Boolean) {
@@ -160,6 +201,7 @@ class ConsoleService : Service() {
         emit(if (label == null) "▶ Run" else "▶ Run $label")
         Log.i(TAG, "running a script of ${source.length} characters")
         screen.onScriptStarting()
+        scriptRunningNow = true
         updateNotification(true)
 
         val t = Thread(null, {
@@ -172,6 +214,8 @@ class ConsoleService : Service() {
                 val folded = CountDownLatch(1)
                 main.post {
                     ui?.onScriptStarted()
+                    // Recording each run starts once the console is out of the way.
+                    if (AppSettings.recordMode(this) == AppSettings.RECORD_RUNS) startRecording()
                     folded.countDown()
                 }
                 folded.await(2, TimeUnit.SECONDS)
@@ -215,7 +259,12 @@ class ConsoleService : Service() {
         }
         emit(message)
         ui?.onScriptEnded(message, error != null)
+        scriptRunningNow = false
         updateNotification(false)
+        // A run's video ends a moment after the script, to show how it left the screen.
+        if (AppSettings.recordMode(this) == AppSettings.RECORD_RUNS && recorder.recording) {
+            main.postDelayed(stopRunRecording, 800)
+        }
     }
 
     fun stopScript() {
@@ -259,6 +308,9 @@ class ConsoleService : Service() {
     }
 
     private fun shutdown() {
+        // The video is finished before the screen mirror it is drawn from goes away.
+        stopRecording()
+        capturer?.recorder = null
         isRunning = false
         if (instance === this) instance = null
         stopScript()
