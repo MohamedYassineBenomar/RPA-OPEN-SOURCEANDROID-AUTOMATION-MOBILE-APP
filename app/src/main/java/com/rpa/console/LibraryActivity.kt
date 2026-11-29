@@ -132,7 +132,7 @@ class LibraryActivity : Activity() {
         header(p.name, resources.getQuantityString(R.plurals.scripts, p.scripts.size, p.scripts.size))
         add(ui.row(
             ui.button(getString(R.string.new_script), Views.Kind.PRIMARY) { newScript(p) },
-            ui.button(getString(R.string.from_file)) { pickFile(PICK_NEW_SCRIPT, 0) },
+            ui.button(getString(R.string.from_file)) { pickFile(Library.FILE_NEW_SCRIPT, 0) },
             ui.button(getString(R.string.more)) { projectMenu(p) },
         ))
         add(ui.space(14))
@@ -212,7 +212,7 @@ class LibraryActivity : Activity() {
         }
         add(ui.row(
             ui.button(getString(R.string.new_version)) { newVersion(s) },
-            ui.button(getString(R.string.from_file)) { pickFile(PICK_NEW_VERSION, 0) },
+            ui.button(getString(R.string.from_file)) { pickFile(Library.FILE_NEW_VERSION, 0) },
             ui.button(getString(R.string.more)) { scriptMenu(s) },
         ))
         add(ui.space(14))
@@ -286,7 +286,7 @@ class LibraryActivity : Activity() {
                 }
             })
             add((if (v.linked) getString(R.string.change_link) else getString(R.string.link_file)) to {
-                pickFile(PICK_LINK, v.number)
+                pickFile(Library.FILE_LINK, v.number)
             })
             if (v.linked) {
                 add(getString(R.string.unlink_file) to {
@@ -387,62 +387,19 @@ class LibraryActivity : Activity() {
     private fun pickFile(purpose: String, version: Int) {
         pickFor = purpose
         pickVersion = version
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("*/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/octet-stream", "application/javascript", "application/x-javascript"))
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_FILE)
+            startActivityForResult(Library.pickTextFileIntent(), REQUEST_FILE)
         } catch (e: android.content.ActivityNotFoundException) {
             pickFor = null
             toast(getString(R.string.no_file_picker))
         }
     }
 
-    /**
-     * Uses a picked text file: as a new script, a new version, or as the file an existing version
-     * follows. The file stays linked, so later edits to it are picked up, unless the place it came
-     * from does not allow that; then it is copied once.
-     */
     private fun useFile(purpose: String, version: Int, uri: android.net.Uri) {
         val pid = projectId ?: return
-        val text = try {
-            Library.readText(this, uri)
-        } catch (e: Exception) {
-            toast(getString(R.string.file_unreadable, e.message ?: e.javaClass.simpleName))
-            return
-        }
-        val name = Library.fileName(this, uri)
-        val linked = Library.keepAccess(this, uri)
-        val link = if (linked) uri.toString() else ""
-        val how = if (linked) getString(R.string.file_linked_hint, name) else getString(R.string.file_copied_hint, name)
-        safely {
-            when (purpose) {
-                PICK_NEW_SCRIPT -> {
-                    val s = lib.createScript(pid, name.substringBeforeLast('.').ifBlank { name }, text, getString(R.string.from_name, name), link, name)
-                    toast(getString(R.string.saved_as, "${s.name} v1") + " · " + how)
-                }
-                PICK_NEW_VERSION -> {
-                    val ref = ScriptLibrary.Ref(pid, scriptId ?: return@safely)
-                    val r = lib.saveVersion(ref, text, getString(R.string.from_name, name), link, name)
-                    if (!r.created && linked) lib.setLink(ref, r.number, link, name)
-                    toast((if (r.created) getString(R.string.saved_as, "v${r.number}") else getString(R.string.no_changes, r.number)) + " · " + how)
-                }
-                PICK_LINK -> {
-                    val ref = ScriptLibrary.Ref(pid, scriptId ?: return@safely)
-                    if (!linked) {
-                        toast(getString(R.string.cannot_link, name))
-                        return@safely
-                    }
-                    lib.setLink(ref, version, link, name)
-                    val changed = lib.refreshLinkedCopy(ref, version, text)
-                    toast(getString(if (changed) R.string.linked_updated else R.string.linked_same, version, name))
-                }
-            }
-            Library.releaseUnusedAccess(this, lib)
-            render()
-        }
+        toast(Library.importFile(this, lib, purpose, pid, scriptId, version, uri).message)
+        render()
     }
 
     // ----- small dialogs ------------------------------------------------------------------------
@@ -495,9 +452,6 @@ class LibraryActivity : Activity() {
         const val EXTRA_PROJECT = "project"
         const val EXTRA_SCRIPT = "script"
         private const val REQUEST_FILE = 42
-        private const val PICK_NEW_SCRIPT = "new_script"
-        private const val PICK_NEW_VERSION = "new_version"
-        private const val PICK_LINK = "link"
         private const val STATE_PICK_FOR = "pick_for"
         private const val STATE_PICK_VERSION = "pick_version"
 

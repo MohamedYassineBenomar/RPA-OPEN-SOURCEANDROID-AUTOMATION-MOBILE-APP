@@ -243,8 +243,15 @@ def main_screen():
                 return xml
         shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:10]
         log(f"main screen is not in front (attempt {attempt + 1}); focus: {focus_info()}; showing: {shown}")
-        # A slow emulator sometimes puts up an "isn't responding" dialog; let it wait.
-        button = node(xml, text_re=r"^(wait|ok|got it|close)$")
+        # A slow emulator sometimes puts up an "isn't responding" dialog. For another app (often the
+        # launcher) close it, which restarts it; waiting would only bring the dialog back. For this
+        # app, wait.
+        frozen = next((t for t in shown if re.search(r"isn.t responding", t, re.I)), None)
+        if frozen and "RPA Console" not in frozen:
+            button = node(xml, text_re=r"^close app$")
+            log(f"closing an app that is not responding: {frozen}")
+        else:
+            button = node(xml, text_re=r"^(wait|ok|got it|close)$")
         if button:
             tap(*button[1])
         else:
@@ -371,6 +378,10 @@ class Picker:
 
     def version_run(self, i):
         return self.run_x, self.item(self.px(44) + 1, i)
+
+    def after_versions(self, n):
+        """The 48 dp row that follows [n] version rows ("New version from a .txt file")."""
+        return self.open_x, self.top + self.px(44) + 1 + n * (self.px(52) + 1) + self.px(48) // 2
 
 
 def screen_texts():
@@ -631,14 +642,15 @@ def main():
             open_console(bubble)
             time.sleep(1)
             con.tap("btnBottom")
-            time.sleep(0.8)
+            time.sleep(1.5)
             con.tap("btnBottom")
-            time.sleep(0.8)
+            time.sleep(1.5)
             type_text('print("LIB-TWO");')
             time.sleep(1)
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
-            check("a changed script runs and is marked as edited", "LIB-TWO" in out and "· v1 (edited)" in out, out[-300:])
+            check("a changed script runs and is marked as edited",
+                  "LIB-TWO" in out and "· v1 (edited)" in out and "✗" not in out, out[-300:])
             check("text typed after the end button comes after the script", 0 <= out.find("LIB-ONE") < out.find("LIB-TWO"), out[-300:])
             time.sleep(4)
             open_console(bubble)
@@ -648,7 +660,7 @@ def main():
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
             check("Save made version 2, which runs", "LIB-TWO" in out and "My scripts › Script 1 · v2" in out
-                  and "edited" not in out, out[-300:])
+                  and "edited" not in out and "✗" not in out, out[-300:])
             time.sleep(4)
 
             # Back to version 1 from the version list.
@@ -658,6 +670,17 @@ def main():
             time.sleep(1.5)
             picker_tap(text_re=r"^Script 1$", fallback=picker.script_open(0))
             screenshot("10-versions")
+
+            # The console can add a version from a text file: its row opens Android's file picker
+            # (the console steps aside) and the console comes back when the picker closes.
+            picker_tap(text_re=r"New version from a \.txt file", fallback=picker.after_versions(2))
+            opened = wait_for(lambda: "documentsui" in focus_info().lower(), 12)
+            check("New version from a .txt file opens Android's file picker", opened, focus_info())
+            check("the console steps aside while the file picker is open", find_console() is None)
+            sh("input keyevent KEYCODE_BACK")
+            back = wait_for(find_console, 8)
+            check("the console comes back when the file picker closes", back is not None, str(overlay_windows()))
+            time.sleep(1)
             wait_for(touch_service_bound, 15)
             time.sleep(1)
             adb("logcat", "-c")

@@ -226,6 +226,17 @@ class ConsoleService : Service() {
         scriptThread?.interrupt()
     }
 
+    /** Opens Android's file picker for the console; the console steps aside until it closes. */
+    fun pickTextFile(purpose: String, projectId: String, scriptId: String?, version: Int) {
+        ui?.hideForPicker()
+        try {
+            startActivity(FilePickActivity.intent(this, purpose, projectId, scriptId, version))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not open the file picker", e)
+            ui?.onFileImported(Library.Imported(getString(R.string.no_file_picker), null))
+        }
+    }
+
     fun onBubbleLongPress() {
         if (interp != null) {
             stopScript()
@@ -307,6 +318,16 @@ class ConsoleService : Service() {
             } else {
                 ScriptStore.save(context, text)
                 Library.setLoaded(context, null)
+            }
+        }
+
+        /** Brings the console back after its file picker closed; [result] is null when cancelled. */
+        fun fileImported(context: Context, result: Library.Imported?) {
+            val service = instance
+            if (service?.ui != null) {
+                service.ui?.onFileImported(result)
+            } else if (result != null) {
+                Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
             }
         }
 

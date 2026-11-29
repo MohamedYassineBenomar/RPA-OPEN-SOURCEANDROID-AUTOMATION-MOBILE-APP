@@ -174,6 +174,70 @@ object Library {
 
     private const val MAX_FILE_BYTES = 2 * 1024 * 1024
 
+    // What a picked text file is used for.
+    const val FILE_NEW_SCRIPT = "new_script"
+    const val FILE_NEW_VERSION = "new_version"
+    const val FILE_LINK = "link"
+
+    /** Android's file picker, for one text file. */
+    fun pickTextFileIntent(): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType("*/*")
+        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/octet-stream", "application/javascript", "application/x-javascript"))
+
+    /** What [importFile] did: a message for the user, and the script it touched (null on failure). */
+    class Imported(val message: String, val ref: ScriptLibrary.Ref?)
+
+    /**
+     * Uses a picked text file as a new script in [projectId] ([FILE_NEW_SCRIPT]), as a new version of
+     * [scriptId] ([FILE_NEW_VERSION]), or as the file version [version] follows ([FILE_LINK]). The file
+     * stays linked, so later edits to it are used, unless the place it came from does not allow a
+     * lasting link; then it is copied once.
+     */
+    fun importFile(
+        context: Context, lib: ScriptLibrary, purpose: String, projectId: String, scriptId: String?, version: Int, uri: Uri,
+    ): Imported {
+        val text = try {
+            readText(context, uri)
+        } catch (e: Exception) {
+            return Imported(context.getString(R.string.file_unreadable, e.message ?: e.javaClass.simpleName), null)
+        }
+        val name = fileName(context, uri)
+        val linked = keepAccess(context, uri)
+        val link = if (linked) uri.toString() else ""
+        val how = if (linked) context.getString(R.string.file_linked_hint, name) else context.getString(R.string.file_copied_hint, name)
+        val result = try {
+            when (purpose) {
+                FILE_NEW_SCRIPT -> {
+                    val s = lib.createScript(projectId, name.substringBeforeLast('.').ifBlank { name }, text,
+                        context.getString(R.string.from_name, name), link, name)
+                    Imported(context.getString(R.string.saved_as, "${s.name} v1") + " · " + how, s.ref)
+                }
+                FILE_NEW_VERSION -> {
+                    val ref = ScriptLibrary.Ref(projectId, scriptId ?: return Imported("No script chosen", null))
+                    val r = lib.saveVersion(ref, text, context.getString(R.string.from_name, name), link, name)
+                    if (!r.created && linked) lib.setLink(ref, r.number, link, name)
+                    val what = if (r.created) context.getString(R.string.saved_as, "v${r.number}") else context.getString(R.string.no_changes, r.number)
+                    Imported("$what · $how", ref)
+                }
+                else -> {
+                    val ref = ScriptLibrary.Ref(projectId, scriptId ?: return Imported("No script chosen", null))
+                    if (!linked) {
+                        Imported(context.getString(R.string.cannot_link, name), null)
+                    } else {
+                        lib.setLink(ref, version, link, name)
+                        val changed = lib.refreshLinkedCopy(ref, version, text)
+                        Imported(context.getString(if (changed) R.string.linked_updated else R.string.linked_same, version, name), ref)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Imported(context.getString(R.string.save_failed, e.message ?: e.javaClass.simpleName), null)
+        }
+        releaseUnusedAccess(context, lib)
+        return result
+    }
+
     // ----- wording shared by the screens and the console -----------------------------------------------
 
     /** "Farm bot · v3" with its project: "Game A › Farm bot · v3". */

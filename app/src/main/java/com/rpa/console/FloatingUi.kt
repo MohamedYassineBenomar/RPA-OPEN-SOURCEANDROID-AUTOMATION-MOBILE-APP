@@ -91,6 +91,7 @@ class FloatingUi(private val service: ConsoleService) {
     private var pickProject: String? = null
     private var pickScript: String? = null
     private var discardArmed: String? = null
+    private var hiddenForPicker = false
     private var discardArmedAt = 0L
     private var startedAt = 0L
     private var idleStatus: CharSequence = service.getString(R.string.status_ready)
@@ -421,6 +422,29 @@ class FloatingUi(private val service: ConsoleService) {
             refreshEdited()
         }
         if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
+    }
+
+    /** Steps aside while Android's file picker is open; [onFileImported] brings the console back. */
+    fun hideForPicker() {
+        if (consoleShown) {
+            hideConsole()
+            hiddenForPicker = true
+        }
+    }
+
+    /** The file picker closed: show the script it added to, and what happened ([result] null = cancelled). */
+    fun onFileImported(result: Library.Imported?) {
+        result?.ref?.let {
+            pickProject = it.projectId
+            pickScript = it.scriptId
+        }
+        if (hiddenForPicker || !consoleShown) {
+            hiddenForPicker = false
+            showConsole() // may open on the log, after a failed run
+        }
+        // Back where the user was: the projects list, now showing what was added.
+        setTab(Tab.LIBRARY)
+        if (result != null) tell(result.message, result.ref == null)
     }
 
     /** Re-reads the loaded version's name and code, which the Projects screens may have changed. */
@@ -852,6 +876,9 @@ class FloatingUi(private val service: ConsoleService) {
                 renderLibrary()
             }
         }
+        actionRow(service.getString(R.string.console_new_script_from_file)) {
+            service.pickTextFile(Library.FILE_NEW_SCRIPT, p.id, null, 0)
+        }
         inputRow(service.getString(R.string.new_script_name), service.getString(R.string.save_here)) { name -> saveAsNewScript(p, name) }
     }
 
@@ -873,6 +900,9 @@ class FloatingUi(private val service: ConsoleService) {
                 Library.ago(v.saved).toString(), Library.size(v.length), v.note.ifBlank { null },
             ).joinToString(" · ")
             itemRow(title, detail, inEditor, "Run v${v.number}", { runVersion(s, v.number) }) { openVersion(s, v.number) }
+        }
+        actionRow(service.getString(R.string.console_new_version_from_file)) {
+            service.pickTextFile(Library.FILE_NEW_VERSION, p.id, s.id, 0)
         }
         noteRow("Tap a version to open it in the editor. ▶ runs it. Save in the editor adds a new version.")
     }
@@ -974,6 +1004,18 @@ class FloatingUi(private val service: ConsoleService) {
             row.addView(pickerText("›", 18f, R.color.text_dim).apply { setPadding(dp(8), 0, dp(16), 0) })
         }
         libraryList.addView(row)
+        libraryList.addView(divider())
+    }
+
+    /** A row that does one thing when tapped, such as adding a version from a text file. */
+    private fun actionRow(text: String, onTap: () -> Unit) {
+        libraryList.addView(pickerText(text, 13f, R.color.blue).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+            selectable(this)
+            setOnClickListener { onTap() }
+        })
         libraryList.addView(divider())
     }
 
