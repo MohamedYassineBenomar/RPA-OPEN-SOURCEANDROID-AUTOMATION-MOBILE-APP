@@ -191,7 +191,7 @@ class Console:
     def learn(self):
         xml = ui_dump()
         for rid in ("editor", "btnRun", "btnStop", "btnPaste", "btnClear", "btnTab", "btnExit", "status",
-                    "btnLibrary", "scriptTitle", "btnSave"):
+                    "btnLibrary", "scriptTitle", "btnSave", "btnTop", "btnBottom"):
             n = node(xml, rid=rid)
             if n:
                 self.pos[rid] = n[1]
@@ -602,12 +602,13 @@ def main():
             con.tap("btnTab")
             time.sleep(1)
         con.learn()
-        if check("console shows Projects and Save", all(k in con.box for k in ("btnLibrary", "btnSave", "scriptTitle")), str(con.pos)):
+        if check("console shows Projects, Save and the jump buttons",
+                 all(k in con.box for k in ("btnLibrary", "btnSave", "scriptTitle", "btnTop", "btnBottom")), str(con.pos)):
             picker = Picker(con, find_console())
             con.tap("btnLibrary")
             time.sleep(1.5)
             log("focus with the projects list open: " + focus_info())
-            thumbnail(screenshot("09-picker"), "picker", width=300, force=True)
+            screenshot("09-picker")
             picker_tap(text_re=r"^My scripts$", fallback=picker.root_project(0))
             wait_for(touch_service_bound, 15)
             time.sleep(1)
@@ -624,18 +625,21 @@ def main():
             check("the log names the project script and version", "My scripts › Script 1 · v1" in out, out[-300:])
             time.sleep(4)
 
-            # Change it in the console: the run is marked as edited; Save makes it version 2.
+            # Add a line at the very end with the jump button: the run is marked as edited, and Save
+            # makes it version 2. (The console reopened on its log: the first tap brings back the
+            # editor, the second puts the cursor at the end.)
             open_console(bubble)
             time.sleep(1)
-            con.tap("btnClear")  # also switches from the log back to the editor
-            time.sleep(0.5)
-            con.tap("editor")
-            time.sleep(1)
+            con.tap("btnBottom")
+            time.sleep(0.8)
+            con.tap("btnBottom")
+            time.sleep(0.8)
             type_text('print("LIB-TWO");')
             time.sleep(1)
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
             check("a changed script runs and is marked as edited", "LIB-TWO" in out and "· v1 (edited)" in out, out[-300:])
+            check("text typed after the end button comes after the script", 0 <= out.find("LIB-ONE") < out.find("LIB-TWO"), out[-300:])
             time.sleep(4)
             open_console(bubble)
             time.sleep(1)
@@ -653,13 +657,13 @@ def main():
             con.tap("btnLibrary")
             time.sleep(1.5)
             picker_tap(text_re=r"^Script 1$", fallback=picker.script_open(0))
-            thumbnail(screenshot("10-versions"), "versions", width=300, force=True)
+            screenshot("10-versions")
             wait_for(touch_service_bound, 15)
             time.sleep(1)
             adb("logcat", "-c")
             picker_tap(desc_re=r"^Run v1$", fallback=picker.version_run(1))  # newest first: v2, v1
             out = wait_log("LIB-ONE", 25)
-            check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out, out[-300:])
+            check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out and "LIB-TWO" not in out, out[-300:])
             time.sleep(4)
         close_console(bubble)
 

@@ -48,6 +48,7 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
   icon to move it.
 - **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
   seconds). The script is saved automatically.
+- The two arrow buttons next to **Save** jump straight to the top or the very end of the script.
 - A script can also be sent to the app: use **Share** on the text in any app (or open a `.txt`
   file) and pick RPA Console, then tap **Load into console**.
 - **Run** starts the script. The console folds away so the script can see and touch the whole
@@ -67,7 +68,8 @@ script's tap.) While a script runs the screen is kept awake.
 ### Projects and versions
 
 Keep your scripts in **projects** (one per game or task). Each script keeps every **version** you
-save, numbered v1, v2, v3…; a saved version never changes, so you can always go back.
+save, numbered v1, v2, v3…; a saved version never changes, so you can always go back — unless you
+link it to a text file (below).
 
 **In the app** — tap **Projects** on the main screen:
 
@@ -80,6 +82,18 @@ save, numbered v1, v2, v3…; a saved version never changes, so you can always g
 - Hold a project or script to rename or delete it.
 - A script shared to the app can be saved straight into a project with **Save to project**; if
   the project already has a script with the same name, it becomes that script's next version.
+
+**Text files** — keep a script in a `.txt` file (edited in any text editor, or synced from a
+computer) and link it to a version:
+
+- **From .txt** in a project creates a script from a file; in a script, it adds a new version from
+  a file. Tap a version → **Link a .txt file** to link an existing version.
+- A linked version (🔗) reads its file every time it is played, opened or run, so edits to the file
+  are used from the next run without saving anything. If the file cannot be read (moved, deleted),
+  the last copy read is used and the log says so.
+- **Unlink the file** freezes the version with the code it has at that moment.
+- Some places (for example a few cloud apps) only allow a one-time copy, not a lasting link; the
+  app then copies the file and says so.
 
 **In the console**, without leaving your game — tap **Projects**:
 
