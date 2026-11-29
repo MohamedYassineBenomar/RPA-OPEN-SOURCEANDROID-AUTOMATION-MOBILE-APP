@@ -440,11 +440,10 @@ class FloatingUi(private val service: ConsoleService) {
         }
         if (hiddenForPicker || !consoleShown) {
             hiddenForPicker = false
-            tab = Tab.LIBRARY
-            showConsole()
-        } else {
-            setTab(Tab.LIBRARY)
+            showConsole() // may open on the log, after a failed run
         }
+        // Back where the user was: the projects list, now showing what was added.
+        setTab(Tab.LIBRARY)
         if (result != null) tell(result.message, result.ref == null)
     }
 

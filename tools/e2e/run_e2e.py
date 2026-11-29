@@ -642,14 +642,15 @@ def main():
             open_console(bubble)
             time.sleep(1)
             con.tap("btnBottom")
-            time.sleep(0.8)
+            time.sleep(1.5)
             con.tap("btnBottom")
-            time.sleep(0.8)
+            time.sleep(1.5)
             type_text('print("LIB-TWO");')
             time.sleep(1)
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
-            check("a changed script runs and is marked as edited", "LIB-TWO" in out and "· v1 (edited)" in out, out[-300:])
+            check("a changed script runs and is marked as edited",
+                  "LIB-TWO" in out and "· v1 (edited)" in out and "✗" not in out, out[-300:])
             check("text typed after the end button comes after the script", 0 <= out.find("LIB-ONE") < out.find("LIB-TWO"), out[-300:])
             time.sleep(4)
             open_console(bubble)
@@ -659,7 +660,7 @@ def main():
             press_run(con, bubble)
             out = wait_log("LIB-TWO", 25)
             check("Save made version 2, which runs", "LIB-TWO" in out and "My scripts › Script 1 · v2" in out
-                  and "edited" not in out, out[-300:])
+                  and "edited" not in out and "✗" not in out, out[-300:])
             time.sleep(4)
 
             # Back to version 1 from the version list.
