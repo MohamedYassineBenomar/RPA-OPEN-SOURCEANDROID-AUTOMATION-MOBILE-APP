@@ -243,8 +243,15 @@ def main_screen():
                 return xml
         shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:10]
         log(f"main screen is not in front (attempt {attempt + 1}); focus: {focus_info()}; showing: {shown}")
-        # A slow emulator sometimes puts up an "isn't responding" dialog; let it wait.
-        button = node(xml, text_re=r"^(wait|ok|got it|close)$")
+        # A slow emulator sometimes puts up an "isn't responding" dialog. For another app (often the
+        # launcher) close it, which restarts it; waiting would only bring the dialog back. For this
+        # app, wait.
+        frozen = next((t for t in shown if re.search(r"isn.t responding", t, re.I)), None)
+        if frozen and "RPA Console" not in frozen:
+            button = node(xml, text_re=r"^close app$")
+            log(f"closing an app that is not responding: {frozen}")
+        else:
+            button = node(xml, text_re=r"^(wait|ok|got it|close)$")
         if button:
             tap(*button[1])
         else:
