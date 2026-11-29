@@ -12,3 +12,6 @@ captures/
 !dist/*.apk
 .DS_Store
 gradle-attempt.log
+
+# Python bytecode caches
+__pycache__/

@@ -5,8 +5,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionConfig
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,8 +17,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * The app's only screen: shows which permissions are in place and starts or stops the floating
- * console. Everything else happens in the console itself.
+ * The app's home screen: shows which permissions are in place, starts or stops the floating
+ * console, and leads to the projects where scripts are kept.
  */
 class MainActivity : Activity() {
     private lateinit var overlayState: TextView
@@ -37,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var speedText: TextView
     private lateinit var importCard: View
     private lateinit var importText: TextView
+    private lateinit var projectsText: TextView
     private val main = Handler(Looper.getMainLooper())
 
     /** Text another app shared with us, waiting for the user to accept it as the script. */
@@ -48,12 +47,32 @@ class MainActivity : Activity() {
         importCard = findViewById(R.id.importCard)
         importText = findViewById(R.id.importText)
         findViewById<Button>(R.id.importLoadButton).setOnClickListener {
-            received?.let {
-                ConsoleService.loadScript(this, it)
+            val text = received ?: return@setOnClickListener
+            val load = {
+                ConsoleService.loadScript(this, text)
                 Toast.makeText(this, R.string.import_loaded, Toast.LENGTH_LONG).show()
+                received = null
+                refresh()
             }
-            received = null
-            refresh()
+            // Do not silently replace work in the console that is not saved in a project.
+            val unsaved = ConsoleService.unsavedLabel(this)
+            if (unsaved == null || ScriptStore.load(this) == text) {
+                load()
+            } else {
+                Views(this).dialog()
+                    .setTitle(R.string.replace_unsaved_q)
+                    .setMessage(getString(R.string.replace_unsaved_import, unsaved))
+                    .setPositiveButton(R.string.yes_continue) { _, _ -> load() }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+        findViewById<Button>(R.id.importSaveButton).setOnClickListener {
+            val text = received ?: return@setOnClickListener
+            SaveScriptDialog.show(this, text) {
+                received = null
+                refresh()
+            }
         }
         findViewById<Button>(R.id.importDiscardButton).setOnClickListener {
             received = null
@@ -82,6 +101,8 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFY)
         }
         playButton.setOnClickListener { onPlay() }
+        projectsText = findViewById(R.id.projectsText)
+        findViewById<Button>(R.id.projectsButton).setOnClickListener { LibraryActivity.open(this) }
         speedCompat = findViewById(R.id.speedCompatButton)
         speedMax = findViewById(R.id.speedMaxButton)
         speedText = findViewById(R.id.speedText)
@@ -189,6 +210,12 @@ class MainActivity : Activity() {
             importText.text = "${shared.length} characters\n" + shared.take(300).replace('\n', ' ')
         }
 
+        val projects = Library.get(this).projects()
+        val scripts = projects.sumOf { it.scripts.size }
+        projectsText.text = if (projects.isEmpty()) getString(R.string.projects_card_empty)
+        else resources.getQuantityString(R.plurals.projects, projects.size, projects.size) + " · " +
+            resources.getQuantityString(R.plurals.scripts, scripts, scripts)
+
         val paced = AppSettings.captureMs(this) > 0
         speedCompat.setBackgroundResource(if (paced) R.drawable.btn_selected else R.drawable.btn_secondary)
         speedMax.setBackgroundResource(if (paced) R.drawable.btn_secondary else R.drawable.btn_selected)
@@ -206,41 +233,15 @@ class MainActivity : Activity() {
             main.postDelayed({ refresh() }, 400)
             return
         }
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, R.string.need_overlay, Toast.LENGTH_LONG).show()
-            return
-        }
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        // On Android 14+ ask for the whole screen directly instead of offering "a single app".
-        val intent = if (Build.VERSION.SDK_INT >= 34) {
-            manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-        } else {
-            manager.createScreenCaptureIntent()
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQUEST_CAPTURE)
-        } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "This device does not support screen sharing", Toast.LENGTH_LONG).show()
-        }
+        ConsoleStarter.request(this)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CAPTURE) return
-        if (resultCode != RESULT_OK || data == null) {
-            Toast.makeText(this, R.string.capture_denied, Toast.LENGTH_LONG).show()
-            return
+        if (ConsoleStarter.onResult(this, requestCode, resultCode, data, getString(R.string.console_started))) {
+            main.postDelayed({ refresh() }, 600)
         }
-        startForegroundService(ConsoleService.startIntent(this, resultCode, data))
-        Toast.makeText(
-            this,
-            if (TouchService.isEnabled(this)) R.string.console_started else R.string.touch_off_warning,
-            Toast.LENGTH_LONG,
-        ).show()
-        main.postDelayed({ refresh() }, 600)
-        if (TouchService.isEnabled(this)) moveTaskToBack(true)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -249,7 +250,6 @@ class MainActivity : Activity() {
     }
 
     private companion object {
-        const val REQUEST_CAPTURE = 1
         const val REQUEST_NOTIFY = 2
         const val STATE_RECEIVED = "received"
         const val MAX_IMPORT_BYTES = 2 * 1024 * 1024

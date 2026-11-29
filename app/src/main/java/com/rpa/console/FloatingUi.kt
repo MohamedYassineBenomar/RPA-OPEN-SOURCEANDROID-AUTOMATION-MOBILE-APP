@@ -26,14 +26,17 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
 /**
  * The two floating windows: the draggable `>_` icon, and the console it opens and closes
- * (script editor, log, Run/Stop). Everything here runs on the main thread except [appendLog].
+ * (script editor, log, projects picker, Run/Stop/Save). Everything here runs on the main thread
+ * except [appendLog].
  */
 class FloatingUi(private val service: ConsoleService) {
     private val wm = service.getSystemService(WindowManager::class.java)
@@ -66,10 +69,29 @@ class FloatingUi(private val service: ConsoleService) {
     private lateinit var btnStop: TextView
     private lateinit var btnClear: TextView
     private lateinit var btnTab: TextView
+    private lateinit var btnLibrary: TextView
+    private lateinit var scriptTitle: TextView
+    private lateinit var libraryScroll: ScrollView
+    private lateinit var libraryList: LinearLayout
+
+    private enum class Tab { SCRIPT, LOG, LIBRARY }
 
     private var running = false
     private var failed = false
-    private var showingLog = false
+    private var tab = Tab.SCRIPT
+    private val showingLog: Boolean get() = tab == Tab.LOG
+
+    // The library version in the editor (null: a script not saved in any project), and its code as saved.
+    private var loaded: Library.Loaded? = null
+    private var loadedCode: String? = null
+    private var loadedLabel: String? = null
+    private var edited = false
+
+    // Where the projects picker is: all projects, one project's scripts, or one script's versions.
+    private var pickProject: String? = null
+    private var pickScript: String? = null
+    private var discardArmed: String? = null
+    private var discardArmedAt = 0L
     private var startedAt = 0L
     private var idleStatus: CharSequence = service.getString(R.string.status_ready)
     private var idleStatusIsError = false
@@ -304,6 +326,10 @@ class FloatingUi(private val service: ConsoleService) {
         btnStop = v.findViewById(R.id.btnStop)
         btnClear = v.findViewById(R.id.btnClear)
         btnTab = v.findViewById(R.id.btnTab)
+        btnLibrary = v.findViewById(R.id.btnLibrary)
+        scriptTitle = v.findViewById(R.id.scriptTitle)
+        libraryScroll = v.findViewById(R.id.libraryScroll)
+        libraryList = v.findViewById(R.id.libraryList)
 
         // Scripts are often one very long line; plain greedy wrapping keeps editing responsive.
         editor.setHorizontallyScrolling(false)
@@ -318,12 +344,16 @@ class FloatingUi(private val service: ConsoleService) {
             editor.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
         }
         editor.setText(ScriptStore.load(service))
+        Library.get(service) // runs the one-time migration first, which may set what is loaded
+        loaded = Library.loaded(service)
+        reloadLoaded()
         editor.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 main.removeCallbacks(saveLater)
                 main.postDelayed(saveLater, 1200)
+                refreshEdited()
             }
         })
 
@@ -331,8 +361,18 @@ class FloatingUi(private val service: ConsoleService) {
         btnStop.setOnClickListener { service.stopScript() }
         v.findViewById<View>(R.id.btnPaste).setOnClickListener { onPaste(true) }
         btnClear.setOnClickListener { onClear() }
-        btnTab.setOnClickListener { setTab(!showingLog) }
-        status.setOnClickListener { setTab(true) }
+        btnTab.setOnClickListener { setTab(if (tab == Tab.LOG) Tab.SCRIPT else Tab.LOG) }
+        status.setOnClickListener { setTab(Tab.LOG) }
+        btnLibrary.setOnClickListener { setTab(if (tab == Tab.LIBRARY) Tab.SCRIPT else Tab.LIBRARY) }
+        scriptTitle.setOnClickListener {
+            // Straight to the versions of the script in the editor.
+            loaded?.let {
+                pickProject = it.ref.projectId
+                pickScript = it.ref.scriptId
+            }
+            setTab(Tab.LIBRARY)
+        }
+        v.findViewById<View>(R.id.btnSave).setOnClickListener { onSave() }
         v.findViewById<View>(R.id.btnHide).visibility = View.GONE
         v.findViewById<View>(R.id.btnExit).setOnClickListener {
             val now = SystemClock.uptimeMillis()
@@ -356,23 +396,65 @@ class FloatingUi(private val service: ConsoleService) {
         ScriptStore.save(service, editor.text.toString())
     }
 
+    /** Writes the editor to storage now instead of after the usual short delay. */
+    fun flushDraft() = saveScript()
+
     /** Replaces the editor content, e.g. with a script shared to the app from elsewhere. */
-    fun setScript(text: String) {
+    fun setScript(text: String) = setEditor(text, null, text)
+
+    /** Puts a saved version of a library script into the editor. */
+    fun loadVersion(version: Library.Loaded, code: String) = setEditor(code, version, code)
+
+    private fun setEditor(text: String, version: Library.Loaded?, versionCode: String?) {
         ScriptStore.save(service, text)
+        Library.setLoaded(service, version)
+        loaded = version
+        loadedCode = if (version != null) versionCode else null
+        loadedLabel = version?.let { Library.label(Library.get(service), it) }
         if (root != null) {
             editor.setText(text)
             main.removeCallbacks(saveLater)
             cleared = null
             btnClear.setText(R.string.clear)
+            refreshEdited()
         }
-        if (showingLog) setTab(false)
+        if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
+    }
+
+    /** Re-reads the loaded version's name and code, which the Projects screens may have changed. */
+    private fun reloadLoaded() {
+        val l = loaded
+        val lib = Library.get(service)
+        if (l != null && lib.script(l.ref) == null) {
+            // Deleted in the meantime: what is in the editor is now an unsaved script.
+            loaded = null
+            Library.setLoaded(service, null)
+        }
+        loadedCode = loaded?.let { lib.code(it.ref, it.version) }
+        loadedLabel = loaded?.let { Library.label(lib, it) }
+        refreshEdited()
+    }
+
+    private fun refreshEdited() {
+        if (root == null) return
+        val text = editor.text.toString()
+        val label = loadedLabel
+        edited = if (loaded == null) text.isNotBlank() else text != loadedCode
+        if (loaded == null || label == null) {
+            scriptTitle.setText(R.string.title_unsaved)
+            scriptTitle.setTextColor(service.getColor(R.color.text_dim))
+        } else {
+            scriptTitle.text = if (edited) "$label · ${service.getString(R.string.title_edited)}" else label
+            scriptTitle.setTextColor(service.getColor(if (edited) R.color.amber else R.color.text))
+        }
     }
 
     fun showConsole() {
         if (consoleShown) return
         val v = ensureConsole()
         // After a failure, open straight on the log so the reason is the first thing seen.
-        if (failed) showingLog = true
+        if (failed) tab = Tab.LOG
+        reloadLoaded()
         val lp = consoleParams()
         try {
             wm.addView(v, lp)
@@ -452,17 +534,24 @@ class FloatingUi(private val service: ConsoleService) {
         service.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
     }
 
-    private fun setTab(log: Boolean) {
-        if (root == null || showingLog == log) return
-        showingLog = log
-        if (log) hideKeyboard()
+    private fun setTab(t: Tab) {
+        if (root == null) return
+        if (tab == t) {
+            if (t == Tab.LIBRARY) renderLibrary()
+            return
+        }
+        tab = t
+        if (t != Tab.SCRIPT) hideKeyboard()
         applyTab()
     }
 
     private fun applyTab() {
-        editor.visibility = if (showingLog) View.GONE else View.VISIBLE
-        logScroll.visibility = if (showingLog) View.VISIBLE else View.GONE
+        editor.visibility = if (tab == Tab.SCRIPT) View.VISIBLE else View.GONE
+        logScroll.visibility = if (tab == Tab.LOG) View.VISIBLE else View.GONE
+        libraryScroll.visibility = if (tab == Tab.LIBRARY) View.VISIBLE else View.GONE
         btnTab.setText(if (showingLog) R.string.tab_script else R.string.tab_log)
+        btnLibrary.setText(if (tab == Tab.LIBRARY) R.string.tab_editor else R.string.tab_projects)
+        if (tab == Tab.LIBRARY) renderLibrary()
         val lp = consoleLp
         if (consoleShown && lp != null && lp.flags != consoleFlags()) {
             lp.flags = consoleFlags()
@@ -497,12 +586,15 @@ class FloatingUi(private val service: ConsoleService) {
         }
         saveScript()
         hideKeyboard()
-        service.runScript(text)
+        val l = loaded
+        val label = loadedLabel?.let { if (edited) "$it (${service.getString(R.string.title_edited)})" else it }
+        if (l != null) Library.addRecent(service, l.ref)
+        service.runScript(text, label)
     }
 
     private fun onPaste(retry: Boolean) {
         // The clipboard can only be read by the window that has focus, which the log view gives up.
-        if (showingLog) setTab(false)
+        if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
         val text = try {
             val clip = service.getSystemService(ClipboardManager::class.java).primaryClip
             if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(service)?.toString() else null
@@ -536,12 +628,351 @@ class FloatingUi(private val service: ConsoleService) {
             cleared = null
             btnClear.setText(R.string.clear)
         } else if (editor.length() > 0) {
-            if (showingLog) setTab(false)
+            if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
             cleared = editor.text.toString()
             editor.setText("")
             btnClear.setText(R.string.undo)
             main.postDelayed(forgetCleared, 6000)
         }
+    }
+
+    // ----- projects ---------------------------------------------------------------------------------
+
+    /** Saves the editor as the next version of its script, or asks where to keep a new script. */
+    private fun onSave() {
+        reloadLoaded()
+        val text = editor.text.toString()
+        if (text.isBlank()) {
+            tell(service.getString(R.string.editor_empty_save), true)
+            return
+        }
+        val lib = Library.get(service)
+        val l = loaded
+        if (l == null) {
+            pickScript = null
+            if (pickProject?.let { lib.project(it) } == null) pickProject = null
+            setTab(Tab.LIBRARY)
+            tell(service.getString(R.string.choose_where_to_save), false)
+            return
+        }
+        if (!edited) {
+            // Saving an unchanged older version would only add a copy of it as the newest.
+            tell("No changes to save — this is v${l.version} as saved", false)
+            return
+        }
+        saveScript()
+        val r = try {
+            lib.saveVersion(l.ref, text)
+        } catch (e: Exception) {
+            tell("Could not save: ${e.message}", true)
+            return
+        }
+        val v = Library.Loaded(l.ref, r.number)
+        Library.setLoaded(service, v)
+        loaded = v
+        loadedCode = text
+        loadedLabel = Library.label(lib, v)
+        refreshEdited()
+        tell(if (r.created) "Saved as v${r.number}" else "No changes since v${r.number}", false)
+        if (tab == Tab.LIBRARY) renderLibrary()
+    }
+
+    private fun saveAsNewScript(project: ScriptLibrary.Project, name: String) {
+        val text = editor.text.toString()
+        if (text.isBlank()) {
+            tell(service.getString(R.string.editor_empty_save), true)
+            return
+        }
+        val lib = Library.get(service)
+        val s = try {
+            lib.createScript(project.id, name, text)
+        } catch (e: Exception) {
+            tell("Could not save: ${e.message}", true)
+            return
+        }
+        val v = Library.Loaded(s.ref, 1)
+        Library.setLoaded(service, v)
+        loaded = v
+        loadedCode = text
+        loadedLabel = Library.label(lib, v)
+        refreshEdited()
+        pickScript = s.id
+        tell("Saved as ${project.name} › ${s.name} v1", false)
+        renderLibrary()
+    }
+
+    /**
+     * True when the editor may be replaced by [newCode]. Unsaved changes are only replaced on a second
+     * tap of the same button, so a stray tap never throws work away.
+     */
+    private fun mayReplaceEditor(key: String, newCode: String): Boolean {
+        reloadLoaded()
+        // Text just removed with Clear can still be brought back with Undo, so it counts as unsaved.
+        val undoable = cleared?.let { it.isNotBlank() && it != loadedCode } ?: false
+        if ((!edited && !undoable) || editor.text.toString() == newCode) return true
+        val now = SystemClock.uptimeMillis()
+        if (discardArmed == key && now - discardArmedAt < 4000) {
+            discardArmed = null
+            return true
+        }
+        discardArmed = key
+        discardArmedAt = now
+        tell(service.getString(R.string.unsaved_tap_again), true)
+        return false
+    }
+
+    private fun openVersion(s: ScriptLibrary.Script, number: Int) {
+        val code = Library.get(service).code(s.ref, number) ?: return
+        if (!mayReplaceEditor("open/${s.id}/$number", code)) return
+        loadVersion(Library.Loaded(s.ref, number), code)
+        tell("Opened ${loadedLabel ?: s.name}", false)
+    }
+
+    /** Loads a version into the editor and runs it at once. */
+    private fun runVersion(s: ScriptLibrary.Script, number: Int) {
+        if (running) {
+            tell("A script is already running — stop it first", true)
+            return
+        }
+        val code = Library.get(service).code(s.ref, number) ?: return
+        if (!mayReplaceEditor("run/${s.id}/$number", code)) return
+        loadVersion(Library.Loaded(s.ref, number), code)
+        onRun()
+    }
+
+    private fun renderLibrary() {
+        if (root == null) return
+        reloadLoaded()
+        libraryList.removeAllViews()
+        val lib = Library.get(service)
+        val project = pickProject?.let { lib.project(it) }
+        if (project == null) pickProject = null
+        val script = if (project != null) pickScript?.let { lib.script(ScriptLibrary.Ref(project.id, it)) } else null
+        if (script == null) pickScript = null
+        when {
+            project != null && script != null -> renderVersions(project, script)
+            project != null -> renderScripts(project)
+            else -> renderProjects(lib)
+        }
+        libraryScroll.scrollTo(0, 0)
+    }
+
+    private fun renderProjects(lib: ScriptLibrary) {
+        val recent = Library.recent(service).mapNotNull { r ->
+            val s = lib.script(r) ?: return@mapNotNull null
+            val p = lib.project(r.projectId) ?: return@mapNotNull null
+            p to s
+        }
+        if (recent.isNotEmpty()) {
+            sectionRow(service.getString(R.string.recent))
+            for ((p, s) in recent) {
+                val v = s.toPlay ?: continue
+                itemRow(s.name, "${p.name} · v${v.number}", loaded?.ref == s.ref, "Run ${s.name}", { runVersion(s, v.number) }) {
+                    pickProject = p.id
+                    pickScript = s.id
+                    renderLibrary()
+                }
+            }
+        }
+        sectionRow(service.getString(R.string.all_projects))
+        val projects = lib.projects()
+        if (projects.isEmpty()) noteRow(service.getString(R.string.console_projects_empty))
+        for (p in projects) {
+            val count = service.resources.getQuantityString(R.plurals.scripts, p.scripts.size, p.scripts.size)
+            itemRow(p.name, count, loaded?.ref?.projectId == p.id, null, null) {
+                pickProject = p.id
+                pickScript = null
+                renderLibrary()
+            }
+        }
+        inputRow(service.getString(R.string.new_project_name), service.getString(R.string.create)) { name ->
+            try {
+                pickProject = lib.createProject(name).id
+                pickScript = null
+            } catch (e: Exception) {
+                tell("Could not create the project: ${e.message}", true)
+            }
+            renderLibrary()
+        }
+    }
+
+    private fun renderScripts(p: ScriptLibrary.Project) {
+        headerRow(service.getString(R.string.back_to_projects), p.name) {
+            pickProject = null
+            renderLibrary()
+        }
+        if (p.scripts.isEmpty()) noteRow(service.getString(R.string.console_scripts_empty))
+        for (s in p.scripts) {
+            val v = s.toPlay ?: continue
+            val versions = service.resources.getQuantityString(R.plurals.versions, s.versions.size, s.versions.size)
+            itemRow(s.name, "runs v${v.number} · $versions", loaded?.ref == s.ref, "Run ${s.name}", { runVersion(s, v.number) }) {
+                pickScript = s.id
+                renderLibrary()
+            }
+        }
+        inputRow(service.getString(R.string.new_script_name), service.getString(R.string.save_here)) { name -> saveAsNewScript(p, name) }
+    }
+
+    private fun renderVersions(p: ScriptLibrary.Project, s: ScriptLibrary.Script) {
+        headerRow("‹ ${p.name}", s.name) {
+            pickScript = null
+            renderLibrary()
+        }
+        for (v in s.versions) {
+            val inEditor = loaded == Library.Loaded(s.ref, v.number)
+            val badges = listOfNotNull(
+                if (v.number == s.latest?.number) "newest" else null,
+                if (s.pinned != 0 && v.number == s.toPlay?.number) "★ Play" else null,
+                if (inEditor) "in the editor" else null,
+            )
+            val title = "v${v.number}" + if (badges.isEmpty()) "" else "  ·  " + badges.joinToString("  ·  ")
+            val detail = listOfNotNull(Library.ago(v.saved).toString(), Library.size(v.length), v.note.ifBlank { null }).joinToString(" · ")
+            itemRow(title, detail, inEditor, "Run v${v.number}", { runVersion(s, v.number) }) { openVersion(s, v.number) }
+        }
+        noteRow("Tap a version to open it in the editor. ▶ runs it. Save in the editor adds a new version.")
+    }
+
+    // Rows of the projects picker, built in code: they are few and change with every visit. Rows
+    // have fixed heights (section 30 dp, header 44 dp, item 52 dp, each item and header followed by
+    // a 1 px line), which keeps the list steady and lets the emulator test find rows by position.
+
+    private fun pickerText(text: CharSequence, sizeSp: Float, color: Int, bold: Boolean = false) = TextView(themed).apply {
+        this.text = text
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+        setTextColor(service.getColor(color))
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        isSingleLine = true
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+
+    private fun divider() = View(themed).apply {
+        setBackgroundColor(service.getColor(R.color.border))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1)
+    }
+
+    private fun selectable(v: View) {
+        val a = themed.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+        v.background = a.getDrawable(0)
+        a.recycle()
+    }
+
+    private fun sectionRow(text: String) {
+        libraryList.addView(pickerText(text.uppercase(), 11f, R.color.text_dim, bold = true).apply {
+            gravity = Gravity.BOTTOM or Gravity.START
+            setPadding(dp(12), 0, dp(12), dp(5))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30))
+        })
+    }
+
+    private fun noteRow(text: String) {
+        libraryList.addView(pickerText(text, 12f, R.color.text_dim).apply {
+            isSingleLine = false
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        })
+    }
+
+    private fun headerRow(back: String, title: String, onBack: () -> Unit) {
+        val row = LinearLayout(themed).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+        }
+        row.addView(pickerText(back, 13f, R.color.blue).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setPadding(dp(12), 0, dp(12), 0)
+            selectable(this)
+            setOnClickListener { onBack() }
+        })
+        row.addView(pickerText(title, 14f, R.color.text, bold = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setPadding(0, 0, dp(12), 0)
+        })
+        libraryList.addView(row)
+        libraryList.addView(divider())
+    }
+
+    /** One project, script or version: tap to open it; ▶ (when given) runs it. */
+    private fun itemRow(title: String, detail: String, current: Boolean, playLabel: String?, onPlay: (() -> Unit)?, onOpen: () -> Unit) {
+        val row = LinearLayout(themed).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+        }
+        val texts = LinearLayout(themed).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            selectable(this)
+            setOnClickListener { onOpen() }
+            addView(pickerText(title, 14f, if (current) R.color.green else R.color.text, bold = current))
+            addView(pickerText(detail, 11f, R.color.text_dim))
+        }
+        row.addView(texts)
+        if (onPlay != null) {
+            row.addView(TextView(themed).apply {
+                text = service.getString(R.string.run)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(service.getColor(R.color.green))
+                setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_play, 0, 0, 0)
+                compoundDrawablePadding = dp(2)
+                gravity = Gravity.CENTER
+                contentDescription = playLabel
+                setPadding(dp(12), 0, dp(14), 0)
+                minWidth = dp(64)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                selectable(this)
+                setOnClickListener { onPlay() }
+            })
+        } else {
+            row.addView(pickerText("›", 18f, R.color.text_dim).apply { setPadding(dp(8), 0, dp(16), 0) })
+        }
+        libraryList.addView(row)
+        libraryList.addView(divider())
+    }
+
+    /** A name box with a button, to create a project or save the editor as a new script. */
+    private fun inputRow(hint: String, button: String, onSubmit: (String) -> Unit) {
+        val row = LinearLayout(themed).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), 0, 0)
+        }
+        val input = EditText(themed).apply {
+            this.hint = hint
+            isSingleLine = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(service.getColor(R.color.text))
+            setHintTextColor(service.getColor(R.color.text_dim))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val submit = {
+            val name = input.text.toString().trim()
+            if (name.isEmpty()) {
+                tell("Type a name first", true)
+            } else {
+                hideKeyboard()
+                onSubmit(name)
+            }
+        }
+        input.setOnEditorActionListener { _, _, _ ->
+            submit()
+            true
+        }
+        row.addView(input)
+        row.addView(TextView(themed).apply {
+            text = button
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(service.getColor(R.color.green))
+            gravity = Gravity.CENTER
+            setPadding(dp(14), 0, dp(14), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44))
+            selectable(this)
+            setOnClickListener { submit() }
+        })
+        libraryList.addView(row)
     }
 
     // ----- status line ----------------------------------------------------------------------------
@@ -568,6 +999,12 @@ class FloatingUi(private val service: ConsoleService) {
         } else {
             showStatus(idleStatus, idleStatusIsError)
         }
+    }
+
+    /** A message about a projects action: on the status line, or as a toast while a script runs. */
+    private fun tell(text: CharSequence, error: Boolean) {
+        setIdleStatus(text, error)
+        if (running) Toast.makeText(service, text, Toast.LENGTH_LONG).show()
     }
 
     private fun setIdleStatus(text: CharSequence, error: Boolean) {
@@ -610,10 +1047,10 @@ class FloatingUi(private val service: ConsoleService) {
         refreshStatus()
         styleBubble()
         if (consoleShown) {
-            if (error) setTab(true)
+            if (error) setTab(Tab.LOG)
         } else if (error || (foldedForRun && quick)) {
             // Failed, or over almost at once: bring the console back with the result.
-            showingLog = true
+            tab = Tab.LOG
             showConsole()
         } else {
             Toast.makeText(service, idleStatus, Toast.LENGTH_SHORT).show()

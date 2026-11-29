@@ -137,8 +137,11 @@ class ConsoleService : Service() {
 
     // ----- running scripts --------------------------------------------------------------------------
 
-    /** Compiles and starts [source] on its own thread. Called on the main thread. */
-    fun runScript(source: String) {
+    /**
+     * Compiles and starts [source] on its own thread. [label] names the project script it came from,
+     * for the log. Called on the main thread.
+     */
+    fun runScript(source: String, label: String? = null) {
         val c = capturer ?: return
         val o = overlays ?: return
         val screen = ui ?: return
@@ -154,7 +157,7 @@ class ConsoleService : Service() {
         val rt = Interp(host)
         interp = rt
         stopRequested = false
-        emit("▶ Run")
+        emit(if (label == null) "▶ Run" else "▶ Run $label")
         Log.i(TAG, "running a script of ${source.length} characters")
         screen.onScriptStarting()
         updateNotification(true)
@@ -299,7 +302,37 @@ class ConsoleService : Service() {
         /** Puts [text] into the console's editor; when the console is not running it is just saved. */
         fun loadScript(context: Context, text: String) {
             val service = instance
-            if (service?.ui != null) service.ui?.setScript(text) else ScriptStore.save(context, text)
+            if (service?.ui != null) {
+                service.ui?.setScript(text)
+            } else {
+                ScriptStore.save(context, text)
+                Library.setLoaded(context, null)
+            }
+        }
+
+        /** Puts a saved version of a project script into the console's editor. */
+        fun loadFromLibrary(context: Context, version: Library.Loaded, code: String) {
+            val service = instance
+            if (service?.ui != null) {
+                service.ui?.loadVersion(version, code)
+            } else {
+                ScriptStore.save(context, code)
+                Library.setLoaded(context, version)
+            }
+        }
+
+        /**
+         * Describes the console's script when it has changes not saved in a project (so they would be
+         * lost by loading another one), or returns null when there is nothing to lose.
+         */
+        fun unsavedLabel(context: Context): String? {
+            instance?.ui?.flushDraft()
+            val draft = ScriptStore.load(context)
+            if (draft.isBlank()) return null
+            val lib = Library.get(context)
+            val loaded = Library.loaded(context) ?: return context.getString(R.string.unsaved_script)
+            if (lib.code(loaded.ref, loaded.version) == draft) return null
+            return Library.label(lib, loaded) ?: context.getString(R.string.unsaved_script)
         }
 
         fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
