@@ -130,6 +130,8 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         takeSharedText(intent)
         refresh()
+        // A shared script's card is at the top: bring it into view if the screen was scrolled down.
+        if (received != null) findViewById<android.widget.ScrollView>(R.id.mainScroll).smoothScrollTo(0, 0)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

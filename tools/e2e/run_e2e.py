@@ -734,7 +734,7 @@ def main():
         time.sleep(1)
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1.5)
-        if share_script(MAIN_SCRIPT):
+        if check("script shared for the recorded run", share_script(MAIN_SCRIPT)):
             press_run(con, bubble)
             wait_log("DONE", 90)
             wait_for(lambda: "Screen recording saved" in script_log() or "could not start" in script_log(), 20)
@@ -754,6 +754,32 @@ def main():
             time.sleep(1)
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1.5)
+
+    # --- without Touch control, Run does not run: it opens the Touch control settings ----------------
+    sh("settings delete secure enabled_accessibility_services")
+    wait_for(lambda: not touch_service_bound(), 15)
+    if open_console(bubble):
+        time.sleep(1)
+        now = find_console()
+        # Tap Run where it is now, relative to the console (which may not be where it was learned).
+        rx, ry = con.pos["btnRun"]
+        if now and console:
+            rx, ry = rx + now[0] - console[0], ry + now[1] - console[1]
+        adb("logcat", "-c")
+        tap(rx, ry)
+        opened = wait_for(lambda: "com.android.settings" in focus_info(), 10)
+        if not opened:
+            log(f"after tapping Run at {(rx, ry)}: windows {overlay_windows()}, console {now}")
+            thumbnail(screenshot("11-no-touch"), "no-touch", width=300, force=True)
+        check("Run without Touch control opens its settings page", opened, focus_info())
+        time.sleep(2)
+        check("no script runs without Touch control", "▶ Run" not in script_log(), script_log()[-200:])
+        check("the console makes room for the settings page", find_console() is None)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+    # Touch control back on, for what follows.
+    sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.TouchService")
+    wait_for(touch_service_bound, 20)
 
     # --- dragging the console by its top bar moves it, and it stays where it was put ----------------
     if open_console(bubble):
@@ -783,21 +809,6 @@ def main():
                 sh(f"input swipe {x} {y + (again[1] - before[1])} {x} {y} 800")
                 time.sleep(1.5)
         close_console(bubble)
-
-    # --- without Touch control, Run does not run: it opens the Touch control settings ----------------
-    sh("settings delete secure enabled_accessibility_services")
-    wait_for(lambda: not touch_service_bound(), 15)
-    if open_console(bubble):
-        time.sleep(1)
-        adb("logcat", "-c")
-        con.tap("btnRun")
-        opened = wait_for(lambda: "com.android.settings" in focus_info(), 10)
-        check("Run without Touch control opens its settings page", opened, focus_info())
-        time.sleep(2)
-        check("no script runs without Touch control", "▶ Run" not in script_log(), script_log()[-200:])
-        check("the console makes room for the settings page", find_console() is None)
-        sh("input keyevent KEYCODE_HOME")
-        time.sleep(1)
 
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])
