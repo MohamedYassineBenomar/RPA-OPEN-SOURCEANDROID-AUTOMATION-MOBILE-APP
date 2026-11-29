@@ -372,6 +372,10 @@ class Picker:
     def version_run(self, i):
         return self.run_x, self.item(self.px(44) + 1, i)
 
+    def after_versions(self, n):
+        """The 48 dp row that follows [n] version rows ("New version from a .txt file")."""
+        return self.open_x, self.top + self.px(44) + 1 + n * (self.px(52) + 1) + self.px(48) // 2
+
 
 def screen_texts():
     return [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
@@ -658,6 +662,17 @@ def main():
             time.sleep(1.5)
             picker_tap(text_re=r"^Script 1$", fallback=picker.script_open(0))
             screenshot("10-versions")
+
+            # The console can add a version from a text file: its row opens Android's file picker
+            # (the console steps aside) and the console comes back when the picker closes.
+            picker_tap(text_re=r"New version from a \.txt file", fallback=picker.after_versions(2))
+            opened = wait_for(lambda: "documentsui" in focus_info().lower(), 12)
+            check("New version from a .txt file opens Android's file picker", opened, focus_info())
+            check("the console steps aside while the file picker is open", find_console() is None)
+            sh("input keyevent KEYCODE_BACK")
+            back = wait_for(find_console, 8)
+            check("the console comes back when the file picker closes", back is not None, str(overlay_windows()))
+            time.sleep(1)
             wait_for(touch_service_bound, 15)
             time.sleep(1)
             adb("logcat", "-c")

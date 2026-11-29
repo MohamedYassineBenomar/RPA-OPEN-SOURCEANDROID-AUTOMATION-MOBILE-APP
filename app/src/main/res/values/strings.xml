@@ -149,6 +149,8 @@
     <string name="replace_unsaved_text">The console has changes that are not saved (%s). Replace them with this version?</string>
     <string name="save_to_project">Save to project</string>
     <string name="from_file">From .txt</string>
+    <string name="console_new_version_from_file">＋ New version from a .txt file</string>
+    <string name="console_new_script_from_file">＋ New script from a .txt file</string>
     <string name="from_name">From %s</string>
     <string name="linked_to">linked to %s · read each time it runs</string>
     <string name="link_file">Link a .txt file</string>

@@ -50,6 +50,15 @@
             android:exported="false"
             android:label="@string/projects_title" />
 
+        <!-- Opens the file picker for the floating console; invisible, in a task of its own so that
+             closing it returns to the app the user was in (e.g. their game). -->
+        <activity
+            android:name=".FilePickActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".ConsoleService"
             android:exported="false"
