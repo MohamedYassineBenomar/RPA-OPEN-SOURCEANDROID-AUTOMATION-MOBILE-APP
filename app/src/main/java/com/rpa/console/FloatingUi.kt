@@ -305,10 +305,57 @@ class FloatingUi(private val service: ConsoleService) {
         return WindowManager.LayoutParams(
             w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, consoleFlags(), PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = margin
+            gravity = Gravity.TOP or Gravity.LEFT
+            // Where the user last dragged it (kept apart for portrait and landscape), else centred at the top.
+            x = prefs.getInt(consoleKey("x", landscape), (size.x - w) / 2)
+            y = prefs.getInt(consoleKey("y", landscape), margin)
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        }.also { clampConsole(it, size) }
+    }
+
+    private fun consoleKey(axis: String, landscape: Boolean) = "console_$axis" + if (landscape) "_land" else ""
+
+    /** Keeps the whole console on screen, below the status bar. */
+    private fun clampConsole(lp: WindowManager.LayoutParams, size: Point) {
+        val landscape = size.x > size.y
+        val top = systemDimen("status_bar_height")
+        val bottom = if (landscape) 0 else systemDimen("navigation_bar_height")
+        lp.x = lp.x.coerceIn(0, Math.max(0, size.x - lp.width))
+        // The window's y counts from below the status bar.
+        lp.y = lp.y.coerceIn(0, Math.max(0, size.y - top - bottom - lp.height))
+    }
+
+    // Dragging the console by its bars.
+    private var dragStartX = 0
+    private var dragStartY = 0
+
+    private val consoleDrag = object : DragBar.Listener {
+        override fun onDragStart() {
+            val lp = consoleLp ?: return
+            dragStartX = lp.x
+            dragStartY = lp.y
+        }
+
+        override fun onDrag(dx: Int, dy: Int) {
+            val lp = consoleLp ?: return
+            if (!consoleShown) return
+            lp.x = dragStartX + dx
+            lp.y = dragStartY + dy
+            clampConsole(lp, screenSize())
+            try {
+                wm.updateViewLayout(root, lp)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not move the console", e)
+            }
+        }
+
+        override fun onDragEnd() {
+            val lp = consoleLp ?: return
+            val size = screenSize()
+            val landscape = size.x > size.y
+            prefs.edit().putInt(consoleKey("x", landscape), lp.x).putInt(consoleKey("y", landscape), lp.y).apply()
+            dockBubble()
         }
     }
 
@@ -328,6 +375,8 @@ class FloatingUi(private val service: ConsoleService) {
         btnClear = v.findViewById(R.id.btnClear)
         btnTab = v.findViewById(R.id.btnTab)
         btnLibrary = v.findViewById(R.id.btnLibrary)
+        v.findViewById<DragBar>(R.id.consoleBar).listener = consoleDrag
+        v.findViewById<DragBar>(R.id.scriptBar).listener = consoleDrag
         scriptTitle = v.findViewById(R.id.scriptTitle)
         libraryScroll = v.findViewById(R.id.libraryScroll)
         libraryList = v.findViewById(R.id.libraryList)
@@ -561,9 +610,13 @@ class FloatingUi(private val service: ConsoleService) {
                 homeX = bubbleLp.x
                 homeY = bubbleLp.y
             }
+            val size = screenSize()
             bubbleLp.x = at[0] + v.width - bubbleSize
             bubbleLp.y = at[1] + v.height + dp(6)
-            clampBubble(screenSize())
+            // No room below a console dragged low on the screen: park the icon above it instead.
+            val bottomLimit = size.y - (if (size.x > size.y) 0 else systemDimen("navigation_bar_height"))
+            if (bubbleLp.y + bubbleSize > bottomLimit) bubbleLp.y = at[1] - bubbleSize - dp(6)
+            clampBubble(size)
             updateBubble()
         }
     }
@@ -640,6 +693,13 @@ class FloatingUi(private val service: ConsoleService) {
 
     private fun onRun() {
         if (running) return
+        // No script runs without Touch control: open its settings page instead (and make room for it).
+        if (!Permissions.ensure(service, needOverlay = false)) {
+            appendLog(service.getString(R.string.need_touch_log))
+            setIdleStatus(service.getString(R.string.need_touch_status), true)
+            hideConsole()
+            return
+        }
         refreshLinked()
         val text = editor.text.toString()
         if (text.isBlank()) {

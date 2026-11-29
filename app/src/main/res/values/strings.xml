@@ -38,6 +38,11 @@
     <string name="need_overlay">Allow \"Display over other apps\" first</string>
     <string name="capture_denied">Screen sharing was not allowed, so the console was not started</string>
     <string name="console_started">Console started — tap the floating icon</string>
+    <string name="need_overlay_open">To start, allow \"Display over other apps\" for RPA Console — opening that setting now</string>
+    <string name="need_touch_open">Scripts need Touch control: switch on \"RPA Console touch control\" — opening that setting now</string>
+    <string name="need_touch_restricted">If the switch is greyed out: App info → ⋮ → Allow restricted settings, then switch it on.</string>
+    <string name="need_touch_log">Not run: Touch control is off. Switch on \"RPA Console touch control\" in the settings page that opened, then press Run again.</string>
+    <string name="need_touch_status">Touch control is off — switch it on, then Run</string>
     <string name="touch_off_warning">Touch control is off: scripts will not be able to click</string>
 
     <string name="touch_service_label">RPA Console touch control</string>
