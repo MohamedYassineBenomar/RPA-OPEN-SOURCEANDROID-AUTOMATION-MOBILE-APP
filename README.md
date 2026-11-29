@@ -39,13 +39,18 @@ On Android 13 and later the Touch control switch may be greyed out with *"Restri
 because the app was not installed from an app store. Tap **App info** on the main screen, then
 **⋮** in the top-right corner → **Allow restricted settings**, and switch Touch control on again.
 
+Nothing runs until these are in place: **Start console**, **Play** and **Run** check them first
+and, when one is missing, open the exact settings page that grants it (Display over other apps, or
+the Touch control switch) instead of starting.
+
 When you press **Start console**, Android asks to share your screen. Choose the **entire screen**.
 This is how scripts see pixel colours; nothing is recorded, stored or sent anywhere.
 
 ## Using the console
 
 - **Tap the floating icon** to open the console; tap it again (or press Back) to close it. Drag the
-  icon to move it.
+  icon to move it. Drag the console by either of its top bars to move it; it reopens where you
+  left it.
 - **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
   seconds). The script is saved automatically.
 - The two arrow buttons next to **Save** jump straight to the top or the very end of the script.

@@ -90,13 +90,9 @@ class MainActivity : Activity() {
         playButton = findViewById(R.id.playButton)
         playHint = findViewById(R.id.playHint)
 
-        overlayButton.setOnClickListener {
-            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        }
-        touchButton.setOnClickListener { open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        findViewById<Button>(R.id.appInfoButton).setOnClickListener {
-            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
+        overlayButton.setOnClickListener { Permissions.openOverlaySettings(this) }
+        touchButton.setOnClickListener { Permissions.openTouchSettings(this) }
+        findViewById<Button>(R.id.appInfoButton).setOnClickListener { Permissions.openAppInfo(this) }
         notifyButton.setOnClickListener {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFY)
         }

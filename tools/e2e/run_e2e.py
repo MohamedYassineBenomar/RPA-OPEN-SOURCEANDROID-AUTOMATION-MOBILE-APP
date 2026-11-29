@@ -713,6 +713,50 @@ def main():
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1)
 
+    # --- dragging the console by its top bar moves it, and it stays where it was put ----------------
+    if open_console(bubble):
+        time.sleep(1)
+        before = find_console()
+        if "btnStop" in con.pos and "btnPaste" in con.pos:
+            # An empty part of the top bar, between Stop and Paste.
+            x = (con.pos["btnStop"][0] + con.pos["btnPaste"][0]) // 2
+            y = con.pos["btnStop"][1]
+            sh(f"input swipe {x} {y} {x} {y + 600} 800")
+            time.sleep(1.5)
+            after = find_console()
+            moved = bool(before and after and 450 <= after[1] - before[1] <= 750)
+            check("dragging the console's top bar moves it", moved, f"{before} -> {after}")
+            close_console(bubble)
+            time.sleep(1)
+            open_console(bubble)
+            time.sleep(1)
+            again = find_console()
+            check("the console reopens where it was dragged", bool(after and again and abs(again[1] - after[1]) <= 10),
+                  f"{after} vs {again}")
+            icon = find_bubble()
+            check("the icon stays clear of the moved console",
+                  bool(icon and again and (icon[1] >= again[3] or icon[3] <= again[1])), f"icon {icon}, console {again}")
+            # Back to the top, for what follows.
+            if again:
+                sh(f"input swipe {x} {y + (again[1] - before[1])} {x} {y} 800")
+                time.sleep(1.5)
+        close_console(bubble)
+
+    # --- without Touch control, Run does not run: it opens the Touch control settings ----------------
+    sh("settings delete secure enabled_accessibility_services")
+    wait_for(lambda: not touch_service_bound(), 15)
+    if open_console(bubble):
+        time.sleep(1)
+        adb("logcat", "-c")
+        con.tap("btnRun")
+        opened = wait_for(lambda: "com.android.settings" in focus_info(), 10)
+        check("Run without Touch control opens its settings page", opened, focus_info())
+        time.sleep(2)
+        check("no script runs without Touch control", "▶ Run" not in script_log(), script_log()[-200:])
+        check("the console makes room for the settings page", find_console() is None)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])
     sh(f"am force-stop {PKG}")

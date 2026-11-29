@@ -6,19 +6,18 @@ import android.content.Intent
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 
 /** Starts the floating console from an activity: asks to share the screen, then starts the service. */
 object ConsoleStarter {
     const val REQUEST_CAPTURE = 41
 
-    /** Shows Android's screen-sharing prompt; the answer arrives in the activity's onActivityResult. */
+    /**
+     * Shows Android's screen-sharing prompt; the answer arrives in the activity's onActivityResult.
+     * When a permission scripts need is missing, opens its settings page instead.
+     */
     fun request(activity: Activity): Boolean {
-        if (!Settings.canDrawOverlays(activity)) {
-            Toast.makeText(activity, R.string.need_overlay, Toast.LENGTH_LONG).show()
-            return false
-        }
+        if (!Permissions.ensure(activity, needOverlay = true)) return false
         val manager = activity.getSystemService(MediaProjectionManager::class.java)
         // On Android 14+ ask for the whole screen directly instead of offering "a single app".
         val intent = if (Build.VERSION.SDK_INT >= 34) {
