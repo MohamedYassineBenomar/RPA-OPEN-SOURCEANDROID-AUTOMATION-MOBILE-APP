@@ -54,6 +54,18 @@
     <string name="notif_text_idle">Tap the floating icon to open the console</string>
     <string name="notif_text_running">A script is running</string>
     <string name="notif_stop_script">Stop script</string>
+    <string name="notif_recording">● recording the screen</string>
+    <string name="recording_started">Recording the screen</string>
+    <string name="recording_saved">Screen recording saved: %s</string>
+    <string name="recording_failed">Screen recording could not start: %s</string>
+    <string name="record_title">Screen recording</string>
+    <string name="record_off">Off</string>
+    <string name="record_runs">Each run</string>
+    <string name="record_session">Whole time</string>
+    <string name="record_off_text">Off: nothing is recorded.</string>
+    <string name="record_runs_text">Each run: every script run is recorded into its own video, from when the console folds away until just after the script ends. Videos go to your gallery, in Movies → RPA Console. Scripts run normally while recording.</string>
+    <string name="record_session_text">Whole time: the screen is recorded from Start console until the console is closed, into one video in your gallery (Movies → RPA Console). Scripts run normally while recording. Applies from the next Start console.</string>
+    <string name="record_needs_storage">Saving videos needs storage access on this Android version</string>
     <string name="notif_exit">Exit</string>
 
     <string name="run">Run</string>

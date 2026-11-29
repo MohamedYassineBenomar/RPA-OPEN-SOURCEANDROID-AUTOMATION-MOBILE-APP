@@ -208,3 +208,14 @@ class ScriptLibraryTest {
 
     private fun Saved(number: Int, created: Boolean) = ScriptLibrary.Saved(number, created)
 }
+
+class ScreenRecorderSizeTest {
+    @org.junit.Test
+    fun videoSizeKeepsTheShapeWithinWhatEncodersAccept() {
+        org.junit.Assert.assertEquals(Pair(864, 1920), ScreenRecorder.videoSize(1080, 2400))
+        org.junit.Assert.assertEquals(Pair(1920, 864), ScreenRecorder.videoSize(2400, 1080))
+        org.junit.Assert.assertEquals(Pair(720, 1280), ScreenRecorder.videoSize(720, 1280))
+        val (w, h) = ScreenRecorder.videoSize(1440, 3200)
+        org.junit.Assert.assertTrue(w % 16 == 0 && h % 16 == 0 && w <= 1088 && h <= 1920)
+    }
+}

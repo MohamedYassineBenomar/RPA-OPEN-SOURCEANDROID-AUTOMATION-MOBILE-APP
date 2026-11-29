@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var speedCompat: Button
     private lateinit var speedMax: Button
     private lateinit var speedText: TextView
+    private lateinit var recordButtons: List<Button>
+    private lateinit var recordText: TextView
     private lateinit var importCard: View
     private lateinit var importText: TextView
     private lateinit var projectsText: TextView
@@ -110,6 +112,9 @@ class MainActivity : Activity() {
             AppSettings.setCaptureMs(this, 0)
             refresh()
         }
+        recordText = findViewById(R.id.recordText)
+        recordButtons = listOf(R.id.recordOffButton, R.id.recordRunsButton, R.id.recordSessionButton).map { findViewById(it) }
+        recordButtons.forEachIndexed { mode, button -> button.setOnClickListener { chooseRecording(mode) } }
 
         if (Build.VERSION.SDK_INT < 33) findViewById<View>(R.id.notifyCard).visibility = View.GONE
         // Sideloaded apps only hit the "restricted setting" wall on Android 13 and later.
@@ -212,6 +217,18 @@ class MainActivity : Activity() {
         else resources.getQuantityString(R.plurals.projects, projects.size, projects.size) + " · " +
             resources.getQuantityString(R.plurals.scripts, scripts, scripts)
 
+        val recordMode = AppSettings.recordMode(this)
+        recordButtons.forEachIndexed { mode, button ->
+            button.setBackgroundResource(if (mode == recordMode) R.drawable.btn_selected else R.drawable.btn_secondary)
+        }
+        recordText.setText(
+            when (recordMode) {
+                AppSettings.RECORD_RUNS -> R.string.record_runs_text
+                AppSettings.RECORD_SESSION -> R.string.record_session_text
+                else -> R.string.record_off_text
+            }
+        )
+
         val paced = AppSettings.captureMs(this) > 0
         speedCompat.setBackgroundResource(if (paced) R.drawable.btn_selected else R.drawable.btn_secondary)
         speedMax.setBackgroundResource(if (paced) R.drawable.btn_secondary else R.drawable.btn_selected)
@@ -240,13 +257,36 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Picks a recording mode; Android 8 and 9 also need storage access to save videos. */
+    private fun chooseRecording(mode: Int) {
+        if (mode != AppSettings.RECORD_OFF && Build.VERSION.SDK_INT < 29 &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingRecordMode = mode
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), REQUEST_STORAGE)
+            return
+        }
+        AppSettings.setRecordMode(this, mode)
+        refresh()
+    }
+
+    private var pendingRecordMode = AppSettings.RECORD_OFF
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                AppSettings.setRecordMode(this, pendingRecordMode)
+            } else {
+                Toast.makeText(this, R.string.record_needs_storage, Toast.LENGTH_LONG).show()
+            }
+        }
         refresh()
     }
 
     private companion object {
         const val REQUEST_NOTIFY = 2
+        const val REQUEST_STORAGE = 3
         const val STATE_RECEIVED = "received"
         const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
     }

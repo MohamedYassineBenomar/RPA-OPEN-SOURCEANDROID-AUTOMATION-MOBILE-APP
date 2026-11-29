@@ -260,6 +260,19 @@ def main_screen():
     return xml
 
 
+def main_find(rid):
+    """Brings the main screen to the front and scrolls until [rid] shows; returns its node or None."""
+    xml = main_screen()
+    for _ in range(5):
+        n = node(xml, rid=rid)
+        if n:
+            return n
+        sh("input swipe 540 1800 540 800 300")
+        time.sleep(1)
+        xml = ui_dump()
+    return None
+
+
 def focus_info():
     return " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines())
 
@@ -712,6 +725,35 @@ def main():
                 check("script screen offers Play", any(t.startswith("▶ Play v") for t in texts), str(texts[:20]))
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1)
+
+    # --- screen recording: a recorded run behaves normally, and the video lands in the gallery -------
+    close_console(bubble)
+    rec = main_find("recordRunsButton")
+    if check("main screen offers screen recording", rec is not None):
+        tap(*rec[1])
+        time.sleep(1)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
+        if share_script(MAIN_SCRIPT):
+            press_run(con, bubble)
+            wait_log("DONE", 90)
+            wait_for(lambda: "Screen recording saved" in script_log() or "could not start" in script_log(), 20)
+            out = script_log()
+            log("recorded run log:\n" + out)
+            check("a run is recorded", "Recording the screen" in out, out[-300:])
+            check("a recorded run still reads pixels, clicks and reads text",
+                  all(k in out for k in ("BG:255,128,0", "CLICK:1", "NUM:42", "BG2:0,192,0", "DONE")), out[-400:])
+            listing = sh('ls -l "/sdcard/Movies/RPA Console/"')
+            log("videos: " + listing.strip()[-400:])
+            sizes = [int(n) for n in re.findall(r"\s(\d+)\s+\d{4}-\d\d-\d\d", listing)]
+            check("the recording is saved as a video in Movies/RPA Console",
+                  "Screen recording saved" in out and ".mp4" in listing and any(n > 20000 for n in sizes), listing[-300:])
+        off = main_find("recordOffButton")
+        if off:
+            tap(*off[1])
+            time.sleep(1)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
 
     # --- dragging the console by its top bar moves it, and it stays where it was put ----------------
     if open_console(bubble):
