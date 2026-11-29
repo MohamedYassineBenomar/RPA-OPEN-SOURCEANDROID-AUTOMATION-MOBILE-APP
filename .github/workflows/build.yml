@@ -1,9 +1,10 @@
 name: Build
 
-# For every pull request and every commit on main: unit tests, a release APK, and an end-to-end
-# run of that APK on emulators.
-# On main, the APK is also published as a GitHub release for the version in gradle.properties
-# (once per version). Pushing a tag like v1.2.0 publishes that version too.
+# For every pull request: unit tests, a release APK, and an end-to-end run of that APK on
+# emulators. Changes reach main only through pull requests that passed all of that, so on main the
+# emulators are not run again: the APK is built, unit-tested and published at once as a GitHub
+# release for the version in gradle.properties (once per version). Pushing a tag like v1.2.0
+# publishes that version too.
 
 on:
   push:
@@ -74,6 +75,8 @@ jobs:
 
   e2e:
     name: Emulator test (Android API ${{ matrix.api-level }})
+    # Already run on the pull request that brought the change to main.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -125,7 +128,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: [build, e2e]
+    needs: build
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:

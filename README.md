@@ -189,11 +189,12 @@ Needs JDK 17+ and the Android SDK (platform 35). The project has two modules:
 - `app/` — the Android app: screen mirror (MediaProjection), touch injection (accessibility
   gestures), overlays, OCR (ML Kit's bundled on-device model) and the floating console.
 
-CI (`.github/workflows/build.yml`) builds the APK, runs the tests and drives the built APK end to
-end on emulators running Android 10, 12, 14 and 16 (`tools/e2e/run_e2e.py`). Every run keeps the
-APK as a workflow artifact.
+CI (`.github/workflows/build.yml`) builds the APK, runs the tests and, for every pull request,
+drives the built APK end to end on emulators running Android 10, 12, 14 and 16
+(`tools/e2e/run_e2e.py`). Every run keeps the APK as a workflow artifact.
 
-Releases: when a commit lands on `main`, CI publishes the APK as release `v<version>`, where the
+Releases: when a pull request is merged into `main`, CI builds and unit-tests it again and publishes
+the APK as release `v<version>` (the emulator run already passed on the pull request), where the
 version is `rpaVersionName` in `gradle.properties` — once per version, so raise that number to
 publish the next one. Pushing a tag such as `v1.1.0` publishes that version as well. The download
 link at the top of this page always points at the newest release.
