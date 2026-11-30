@@ -117,8 +117,6 @@ class MainActivity : Activity() {
         recordButtons.forEachIndexed { mode, button -> button.setOnClickListener { chooseRecording(mode) } }
 
         if (Build.VERSION.SDK_INT < 33) findViewById<View>(R.id.notifyCard).visibility = View.GONE
-        // Sideloaded apps only hit the "restricted setting" wall on Android 13 and later.
-        if (Build.VERSION.SDK_INT < 33) touchHint.visibility = View.GONE
         findViewById<TextView>(R.id.versionText).text = try {
             "v" + packageManager.getPackageInfo(packageName, 0).versionName + " · open source · works offline"
         } catch (e: PackageManager.NameNotFoundException) {
@@ -173,9 +171,18 @@ class MainActivity : Activity() {
         return null
     }
 
+    /** Touch control can start or stop while this screen is shown (from its settings page, or Android). */
+    private val touchListener = Runnable { refresh() }
+
     override fun onResume() {
         super.onResume()
+        TouchService.addListener(touchListener)
         refresh()
+    }
+
+    override fun onPause() {
+        TouchService.removeListener(touchListener)
+        super.onPause()
     }
 
     private fun open(intent: Intent) {
@@ -197,15 +204,19 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val overlay = Settings.canDrawOverlays(this)
-        val touch = TouchService.isEnabled(this)
+        val touch = !TouchService.showsAsStopped(this)
+        val touchBroken = !touch && TouchService.isSwitchedOn(this)
         val notify = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         setState(overlayState, overlay)
         setState(touchState, touch)
+        if (touchBroken) touchState.setText(R.string.touch_not_working)
         setState(notifyState, notify)
         overlayButton.visibility = if (overlay) View.GONE else View.VISIBLE
         notifyButton.visibility = if (notify) View.GONE else View.VISIBLE
-        if (Build.VERSION.SDK_INT >= 33) touchHint.visibility = if (touch) View.GONE else View.VISIBLE
+        // Sideloaded apps only hit the "restricted setting" wall on Android 13 and later.
+        touchHint.setText(if (touchBroken) R.string.touch_broken_hint else R.string.step_touch_hint)
+        touchHint.visibility = if (!touch && (touchBroken || Build.VERSION.SDK_INT >= 33)) View.VISIBLE else View.GONE
 
         val shared = received
         importCard.visibility = if (shared == null) View.GONE else View.VISIBLE

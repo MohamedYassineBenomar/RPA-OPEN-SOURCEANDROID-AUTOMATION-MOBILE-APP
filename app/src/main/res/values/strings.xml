@@ -41,8 +41,16 @@
     <string name="need_overlay_open">To start, allow \"Display over other apps\" for RPA Console — opening that setting now</string>
     <string name="need_touch_open">Scripts need Touch control: switch on \"RPA Console touch control\" — opening that setting now</string>
     <string name="need_touch_restricted">If the switch is greyed out: App info → ⋮ → Allow restricted settings, then switch it on.</string>
-    <string name="need_touch_log">Not run: Touch control is off. Switch on \"RPA Console touch control\" in the settings page that opened, then press Run again.</string>
-    <string name="need_touch_status">Touch control is off — switch it on, then Run</string>
+    <string name="need_touch_broken">Touch control is switched on but Android stopped it, so clicks would not work. Switch \"RPA Console touch control\" off, then on again — opening that setting now</string>
+    <string name="need_touch_log">Not run: Touch control is not working, so the script could not click. Switch on \"RPA Console touch control\" in the settings page that opened (if it is already on, switch it off and on again), then press Run again.</string>
+    <string name="touch_status_off">⚠ Touch control is off — tap here to switch it on</string>
+    <string name="touch_status_broken">⚠ Touch control stopped working — tap here, switch it off and on</string>
+    <string name="touch_lost_log">Touch control stopped working: scripts cannot click or swipe until it is back. The icon stays orange until then.</string>
+    <string name="touch_back_log">Touch control is working: scripts can click and swipe.</string>
+    <string name="touch_start_note">Note: Touch control is not working, so scripts cannot click or swipe. The icon stays orange until it works: tap the status line to fix it.</string>
+    <string name="bubble_no_touch_description">RPA Console: Touch control is not working</string>
+    <string name="touch_not_working">Not working</string>
+    <string name="touch_broken_hint">Android stopped Touch control although its switch is on (this can happen after an update, a force stop or a crash). Tap Open settings, switch it off, then on again.</string>
     <string name="touch_off_warning">Touch control is off: scripts will not be able to click</string>
 
     <string name="touch_service_label">RPA Console touch control</string>

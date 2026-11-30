@@ -85,17 +85,26 @@ def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
 
 
+# Whether Touch control should be on. The app only lets a script run, and only starts the console,
+# while Touch control is really working, so after every dump (which suspends it) wait for it again.
+TOUCH_EXPECTED = [False]
+
+
 def ui_dump():
     """Accessibility tree of the focused window (note: this briefly suspends accessibility services)."""
-    for _ in range(4):
-        sh("rm -f /sdcard/e2e-ui.xml")
-        out = sh("uiautomator dump /sdcard/e2e-ui.xml")
-        xml = sh("cat /sdcard/e2e-ui.xml")
-        if "<hierarchy" in xml:
-            return xml
-        log("ui dump failed: " + out.strip()[:200])
-        time.sleep(1.5)
-    return ""
+    try:
+        for _ in range(4):
+            sh("rm -f /sdcard/e2e-ui.xml")
+            out = sh("uiautomator dump /sdcard/e2e-ui.xml")
+            xml = sh("cat /sdcard/e2e-ui.xml")
+            if "<hierarchy" in xml:
+                return xml
+            log("ui dump failed: " + out.strip()[:200])
+            time.sleep(1.5)
+        return ""
+    finally:
+        if TOUCH_EXPECTED[0] and not wait_for(touch_service_bound, 10, every=0.25):
+            log("touch service did not reconnect after a ui dump")
 
 
 def node(xml, rid=None, text_re=None, desc_re=None):
@@ -364,6 +373,23 @@ def density():
     return int(nums[-1]) / 160.0 if nums else 2.625
 
 
+def bubble_ring(name):
+    """The colour of the icon's ring, top centre: "amber" (Touch control not working), "other", or None."""
+    f = find_bubble()
+    if not f:
+        return None
+    path = screenshot(name)
+    cx = (f[0] + f[2]) // 2
+    seen = []
+    for y in range(f[1] + 1, f[1] + max(3, int(3 * density()))):
+        r, g, b = pixel(path, cx, y)
+        seen.append((r, g, b))
+        if r > 170 and 110 < g < 190 and b < 90:
+            return "amber"
+    log(f"icon ring {f}: {seen}")
+    return "other"
+
+
 class Picker:
     """Where rows of the console's projects list are. The app gives them fixed heights: section
     30 dp, header 44 dp, item 52 dp; headers and items are each followed by a 1 px line."""
@@ -469,7 +495,7 @@ def main():
         log("related log lines:\n" + "\n".join(
             l for l in adb("logcat", "-d", "-v", "brief").splitlines()
             if re.search(r"ccessibility|EnhancedConfirmation|restricted", l))[-3500:])
-    check("touch service is bound", touch_service_bound())
+    TOUCH_EXPECTED[0] = check("touch service is bound", touch_service_bound())
     # Bring the main screen to the front again so that it shows the new state.
     xml = main_screen()
     screenshot("01-main")
@@ -756,11 +782,24 @@ def main():
         time.sleep(1.5)
 
     # --- without Touch control, Run does not run: it opens the Touch control settings ----------------
+    check("the icon is not orange while Touch control works",
+          wait_for(lambda: bubble_ring("10-ring-on") == "other", 5))
+    TOUCH_EXPECTED[0] = False
     sh("settings delete secure enabled_accessibility_services")
     wait_for(lambda: not touch_service_bound(), 15)
+    ring = wait_for(lambda: bubble_ring("10-ring-off") == "amber", 8)
+    if not ring:
+        thumbnail(os.path.join(OUT, "10-ring-off.png"), "ring-off", width=300, force=True)
+    check("the icon turns orange as soon as Touch control stops", ring)
     if open_console(bubble):
         time.sleep(1)
         now = find_console()
+        st = node(ui_dump(), rid="status")
+        if st:
+            check("the console's status line warns that Touch control is off",
+                  "Touch control" in html.unescape(st[0].get("text", "")), st[0].get("text"))
+        else:
+            log("the status line is not in the accessibility dump on this Android version")
         # Tap Run where it is now, relative to the console (which may not be where it was learned).
         rx, ry = con.pos["btnRun"]
         if now and console:
@@ -779,7 +818,9 @@ def main():
         time.sleep(1)
     # Touch control back on, for what follows.
     sh(f"settings put secure enabled_accessibility_services {PKG}/{PKG}.TouchService")
-    wait_for(touch_service_bound, 20)
+    TOUCH_EXPECTED[0] = bool(wait_for(touch_service_bound, 20))
+    check("the icon is no longer orange once Touch control is back",
+          wait_for(lambda: bubble_ring("12-ring-back") == "other", 8))
 
     # --- dragging the console by its top bar moves it, and it stays where it was put ----------------
     if open_console(bubble):

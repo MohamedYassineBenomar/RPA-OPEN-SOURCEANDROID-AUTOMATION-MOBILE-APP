@@ -92,9 +92,7 @@ class ConsoleService : Service() {
             // Give the mirror a moment to deliver its first frame.
             main.postDelayed({ startRecording() }, 600)
         }
-        if (TouchService.instance == null) {
-            ui?.appendLog("Note: Touch control is off, so click() and swipe() will not work until you switch it on in the RPA Console app.")
-        }
+        if (TouchService.showsAsStopped(this)) ui?.appendLog(getString(R.string.touch_start_note))
         return START_NOT_STICKY
     }
 
