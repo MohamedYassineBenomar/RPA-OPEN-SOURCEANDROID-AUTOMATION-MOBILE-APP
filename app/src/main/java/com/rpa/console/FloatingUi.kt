@@ -95,6 +95,9 @@ class FloatingUi(private val service: ConsoleService) {
     private var discardArmedAt = 0L
     private var startedAt = 0L
     private var idleStatus: CharSequence = service.getString(R.string.status_ready)
+    private val touchListener = Runnable { onTouchChanged() }
+    /** Whether the log was told Touch control stopped, so it is also told when it is back. */
+    private var touchLossLogged = false
     private var idleStatusIsError = false
     private var cleared: String? = null
     private var exitArmedAt = 0L
@@ -150,8 +153,28 @@ class FloatingUi(private val service: ConsoleService) {
         bubble.setOnTouchListener(BubbleTouch())
         wm.addView(bubble, bubbleLp)
         bubbleAdded = true
+        touchLossLogged = noTouch() // the service logs a note about it at start
+        TouchService.addListener(touchListener)
         styleBubble()
     }
+
+    /** Touch control started or stopped working: the icon turns orange, or back, at once. */
+    private fun onTouchChanged() {
+        if (noTouch()) {
+            if (!touchLossLogged) {
+                touchLossLogged = true
+                appendLog(service.getString(R.string.touch_lost_log))
+            }
+        } else if (TouchService.isWorking && touchLossLogged) {
+            touchLossLogged = false
+            appendLog(service.getString(R.string.touch_back_log))
+        }
+        styleBubble()
+        refreshStatus()
+    }
+
+    /** Scripts could not click: Touch control is off, or stopped (see [TouchService.showsAsStopped]). */
+    private fun noTouch() = TouchService.showsAsStopped(service)
 
     private fun systemDimen(name: String): Int {
         @SuppressLint("DiscouragedApi", "InternalInsetResource")
@@ -195,9 +218,12 @@ class FloatingUi(private val service: ConsoleService) {
             bubbleLp.flags = flags
             updateBubble()
         }
+        // Orange while scripts could not click: before Run is pressed, not at the first click.
+        val noTouch = !running && noTouch()
         bubble.setBackgroundResource(
             when {
                 running -> R.drawable.bubble_running
+                noTouch -> R.drawable.bubble_warning
                 failed -> R.drawable.bubble_error
                 else -> R.drawable.bubble_idle
             }
@@ -206,11 +232,13 @@ class FloatingUi(private val service: ConsoleService) {
             service.getColor(
                 when {
                     running -> R.color.green
+                    noTouch -> R.color.amber
                     failed -> R.color.red
                     else -> R.color.text
                 }
             )
         )
+        bubble.contentDescription = service.getString(if (noTouch) R.string.bubble_no_touch_description else R.string.app_name)
     }
 
     /** Tap toggles the console, drag moves the icon, a long press stops the running script. */
@@ -412,7 +440,15 @@ class FloatingUi(private val service: ConsoleService) {
         v.findViewById<View>(R.id.btnPaste).setOnClickListener { onPaste(true) }
         btnClear.setOnClickListener { onClear() }
         btnTab.setOnClickListener { setTab(if (tab == Tab.LOG) Tab.SCRIPT else Tab.LOG) }
-        status.setOnClickListener { setTab(Tab.LOG) }
+        status.setOnClickListener {
+            if (!running && noTouch()) {
+                // The warning on the status line: straight to the Touch control switch.
+                Permissions.ensure(service, needOverlay = false)
+                hideConsole()
+            } else {
+                setTab(Tab.LOG)
+            }
+        }
         btnLibrary.setOnClickListener { setTab(if (tab == Tab.LIBRARY) Tab.SCRIPT else Tab.LIBRARY) }
         scriptTitle.setOnClickListener {
             // Straight to the versions of the script in the editor.
@@ -696,7 +732,8 @@ class FloatingUi(private val service: ConsoleService) {
         // No script runs without Touch control: open its settings page instead (and make room for it).
         if (!Permissions.ensure(service, needOverlay = false)) {
             appendLog(service.getString(R.string.need_touch_log))
-            setIdleStatus(service.getString(R.string.need_touch_status), true)
+            refreshStatus()
+            styleBubble()
             hideConsole()
             return
         }
@@ -1143,6 +1180,10 @@ class FloatingUi(private val service: ConsoleService) {
             val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
             showStatus("${service.getString(R.string.status_running)} ${seconds}s  ·  hold the icon to stop", false)
             if (root != null) status.setTextColor(service.getColor(R.color.green))
+        } else if (noTouch()) {
+            val broken = Permissions.touchBroken(service)
+            showStatus(service.getString(if (broken) R.string.touch_status_broken else R.string.touch_status_off), false)
+            if (root != null) status.setTextColor(service.getColor(R.color.amber))
         } else {
             showStatus(idleStatus, idleStatusIsError)
         }
@@ -1271,6 +1312,7 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     fun destroy() {
+        TouchService.removeListener(touchListener)
         main.removeCallbacksAndMessages(null)
         if (root != null) ScriptStore.save(service, editor.text.toString())
         if (consoleShown) {

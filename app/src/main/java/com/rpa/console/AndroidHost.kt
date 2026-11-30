@@ -74,8 +74,9 @@ class AndroidHost(
     }
 
     private fun touch(): TouchService = TouchService.instance ?: throw ScriptError(
-        "Clicks and swipes need Touch control. Open the RPA Console app and switch on " +
-            "\"Touch control\" in the accessibility settings, then run the script again."
+        "Touch control stopped working, so this click or swipe could not be made. Tap the status " +
+            "line (or open the RPA Console app) to switch \"RPA Console touch control\" back on " +
+            "(if it shows as on, switch it off and on again), then run the script again."
     )
 
     private fun clampX(x: Int): Float = x.coerceIn(0, Math.max(0, capturer.width - 1)).toFloat()

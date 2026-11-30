@@ -16,7 +16,12 @@ import android.widget.Toast
 object Permissions {
     fun overlayMissing(context: Context): Boolean = !Settings.canDrawOverlays(context)
 
-    fun touchMissing(context: Context): Boolean = !TouchService.isEnabled(context)
+    /** Scripts cannot click: Touch control is off, or on but not running. */
+    @Suppress("UNUSED_PARAMETER")
+    fun touchMissing(context: Context): Boolean = !TouchService.isWorking
+
+    /** Touch control's switch is on, but Android is not running it: it must be switched off and on. */
+    fun touchBroken(context: Context): Boolean = !TouchService.isWorking && TouchService.isSwitchedOn(context)
 
     /**
      * True when everything a script needs is in place. Otherwise explains what is missing, opens the
@@ -30,7 +35,8 @@ object Permissions {
             return false
         }
         if (touchMissing(context)) {
-            val text = context.getString(R.string.need_touch_open) +
+            val text = if (touchBroken(context)) context.getString(R.string.need_touch_broken)
+            else context.getString(R.string.need_touch_open) +
                 if (Build.VERSION.SDK_INT >= 33) "\n" + context.getString(R.string.need_touch_restricted) else ""
             Toast.makeText(context, text, Toast.LENGTH_LONG).show()
             openTouchSettings(context)

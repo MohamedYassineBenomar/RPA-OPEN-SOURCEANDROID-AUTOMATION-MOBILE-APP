@@ -43,6 +43,13 @@ Nothing runs until these are in place: **Start console**, **Play** and **Run** c
 and, when one is missing, open the exact settings page that grants it (Display over other apps, or
 the Touch control switch) instead of starting.
 
+Touch control counts only when it is really working, not just switched on: Android can stop it
+(after a force stop, a crash, or on some phones an update) while its switch still shows as on. The
+floating icon **turns orange** the moment Touch control is not working, and back as soon as it
+works again, so you know before pressing Run. The console's status line then says so; tap it to
+go straight to the switch. If it already shows as on, switch it off and on again. The main screen
+shows Touch control as **Not working** in that case.
+
 When you press **Start console**, Android asks to share your screen. Choose the **entire screen**.
 This is how scripts see pixel colours; nothing is recorded, stored or sent anywhere.
 
@@ -142,8 +149,9 @@ for scripts written for this app. Reads from a `Cache.screen()` snapshot are nev
 - **No floating icon after Start** — check that "Display over other apps" is on. On Xiaomi, Redmi
   and POCO phones also allow *Display pop-up windows while running in the background* (App info →
   Other permissions).
-- **"Clicks and swipes need Touch control"** in the log — the accessibility service is off. Phones
-  switch it off when the app is force-stopped; turn it back on from the main screen.
+- **The floating icon is orange** — Touch control is not working, so scripts could not click. Tap
+  the icon, then the status line, and switch *RPA Console touch control* on (or off and on again if
+  it already shows as on). The icon turns back to normal at once.
 - **The console closed by itself** — Android ended the screen sharing (for example when the phone
   was locked, on Android 15 and later, or when sharing was stopped from the status bar). Press
   Start console again. The recording indicator in the status bar is normal while the console runs.

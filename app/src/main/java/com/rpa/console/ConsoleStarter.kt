@@ -46,7 +46,7 @@ object ConsoleStarter {
             return true
         }
         activity.startForegroundService(ConsoleService.startIntent(activity, resultCode, data))
-        val touch = TouchService.isEnabled(activity)
+        val touch = TouchService.isWorking
         Toast.makeText(activity, if (touch) startedMessage else activity.getString(R.string.touch_off_warning), Toast.LENGTH_LONG).show()
         if (touch) activity.moveTaskToBack(true)
         return true

@@ -6,8 +6,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class TouchService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
+        changed(stopped = false)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -26,13 +31,21 @@ class TouchService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
-        instance = null
+        disconnected()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        instance = null
+        disconnected()
         super.onDestroy()
+    }
+
+    private fun disconnected() {
+        if (instance === this) {
+            instance = null
+            stoppedAt = SystemClock.uptimeMillis()
+            changed(stopped = true)
+        }
     }
 
     /**
@@ -64,13 +77,64 @@ class TouchService : AccessibilityService() {
     }
 
     companion object {
-        /** The connected service, or null while it is switched off in system settings. */
+        /** The connected service, or null while Android is not running it. */
         @Volatile
         var instance: TouchService? = null
             private set
 
-        /** True when the user has switched the service on, even if it has not connected yet. */
-        fun isEnabled(context: Context): Boolean {
+        /** True when scripts can click and swipe right now: Android is running the service. */
+        val isWorking: Boolean get() = instance != null
+
+        private val main by lazy { Handler(Looper.getMainLooper()) }
+        private val listeners = CopyOnWriteArrayList<Runnable>()
+        private val notify = Runnable { for (l in listeners) l.run() }
+
+        /** How long a stop may last before the screens show it: Android restarts the service at times. */
+        private const val SETTLE_MS = 3000L
+
+        /** When the service last stopped; the app's start counts, as Android may not have started it yet. */
+        @Volatile
+        private var stoppedAt = SystemClock.uptimeMillis()
+
+        init {
+            main.postDelayed(notify, SETTLE_MS + 100)
+        }
+
+        /**
+         * [listener] runs on the main thread each time the service starts or stops working, and again
+         * when a stop has lasted long enough to show ([showsAsStopped]).
+         */
+        fun addListener(listener: Runnable) {
+            listeners.addIfAbsent(listener)
+        }
+
+        fun removeListener(listener: Runnable) {
+            listeners.remove(listener)
+        }
+
+        private fun changed(stopped: Boolean) {
+            main.removeCallbacks(notify)
+            main.post(notify)
+            if (stopped) main.postDelayed(notify, SETTLE_MS + 100)
+        }
+
+        /**
+         * What the screens show (the orange icon, "Not working"): true when scripts cannot click and
+         * this is not just Android starting the service again. That is: switched off, or switched on
+         * but stopped for more than a moment. Running a script checks [isWorking] instead.
+         */
+        fun showsAsStopped(context: Context): Boolean {
+            if (instance != null) return false
+            if (!isSwitchedOn(context)) return true
+            return SystemClock.uptimeMillis() - stoppedAt >= SETTLE_MS
+        }
+
+        /**
+         * True when the switch is on in the accessibility settings. It can be on while the service
+         * is not working: Android stops it after a force stop or a crash, and some phones after an
+         * update, and keeps showing the switch as on. Only [isWorking] tells whether clicks work.
+         */
+        fun isSwitchedOn(context: Context): Boolean {
             if (instance != null) return true
             val enabled = Settings.Secure.getString(
                 context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
