@@ -265,7 +265,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (ConsoleStarter.onResult(this, requestCode, resultCode, data, getString(R.string.console_started))) {
+        if (ConsoleStarter.onResult(this, requestCode, resultCode, data)) {
             main.postDelayed({ refresh() }, 600)
         }
     }

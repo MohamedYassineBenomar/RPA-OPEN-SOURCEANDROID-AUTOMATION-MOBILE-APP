@@ -24,7 +24,6 @@ class LibraryActivity : Activity() {
     private lateinit var list: LinearLayout
     private var projectId: String? = null
     private var scriptId: String? = null
-    private var playMessage: String? = null
 
     // What a text file being picked is for: a new script in a project, a new version, or a link.
     private var pickFor: String? = null
@@ -340,18 +339,16 @@ class LibraryActivity : Activity() {
         // Asked before reading a linked file, which refreshes the saved copy the check compares with.
         val unsaved = ConsoleService.unsavedLabel(this)
         val read = Library.codeFor(this, lib, s.ref, number) ?: return
-        read.message?.let { toast(it) }
         val code = read.text
         val loaded = Library.Loaded(s.ref, number)
         val replace = {
             ConsoleService.loadFromLibrary(this, loaded, code)
             Library.addRecent(this, s.ref)
-            val message = getString(R.string.ready_to_run, "${s.name} v$number")
+            // Said in the console (status line and log), not in a pop-up over the game.
+            ConsoleService.note(listOfNotNull(getString(R.string.ready_to_run, "${s.name} v$number"), read.message).joinToString(" · "))
             if (ConsoleService.isRunning) {
-                toast(message)
                 moveTaskToBack(true)
             } else {
-                playMessage = message
                 ConsoleStarter.request(this)
             }
         }
@@ -372,7 +369,7 @@ class LibraryActivity : Activity() {
             if (resultCode == RESULT_OK && uri != null && purpose != null) useFile(purpose, pickVersion, uri)
             return
         }
-        ConsoleStarter.onResult(this, requestCode, resultCode, data, playMessage ?: getString(R.string.console_started))
+        ConsoleStarter.onResult(this, requestCode, resultCode, data)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

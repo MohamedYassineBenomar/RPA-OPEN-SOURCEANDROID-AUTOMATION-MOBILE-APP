@@ -37,18 +37,17 @@ object ConsoleStarter {
 
     /**
      * Handles the answer to [request]. Returns false when [requestCode] is not ours. When the console
-     * starts, [startedMessage] is shown and the app steps back so the user can open their game.
+     * starts, the app steps back so the user can open their game; the floating icon says the rest.
      */
-    fun onResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?, startedMessage: CharSequence): Boolean {
+    fun onResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != REQUEST_CAPTURE) return false
         if (resultCode != Activity.RESULT_OK || data == null) {
+            ConsoleService.dropNote()
             Toast.makeText(activity, R.string.capture_denied, Toast.LENGTH_LONG).show()
             return true
         }
         activity.startForegroundService(ConsoleService.startIntent(activity, resultCode, data))
-        val touch = TouchService.isWorking
-        Toast.makeText(activity, if (touch) startedMessage else activity.getString(R.string.touch_off_warning), Toast.LENGTH_LONG).show()
-        if (touch) activity.moveTaskToBack(true)
+        activity.moveTaskToBack(true)
         return true
     }
 }

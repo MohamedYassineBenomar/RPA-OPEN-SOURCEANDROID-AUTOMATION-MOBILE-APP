@@ -31,7 +31,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 
 /**
  * The two floating windows: the draggable `>_` icon, and the console it opens and closes
@@ -1189,10 +1188,19 @@ class FloatingUi(private val service: ConsoleService) {
         }
     }
 
-    /** A message about a projects action: on the status line, or as a toast while a script runs. */
+    /**
+     * A message about a projects action, on the status line (no pop-ups: they cover the game). While a
+     * script runs it also goes to the log, as the status line shows the run until it ends.
+     */
     private fun tell(text: CharSequence, error: Boolean) {
         setIdleStatus(text, error)
-        if (running) Toast.makeText(service, text, Toast.LENGTH_LONG).show()
+        if (running) appendLog(text.toString())
+    }
+
+    /** A message from the app's screens, e.g. what Play loaded: on the status line and in the log. */
+    fun note(text: CharSequence) {
+        appendLog(text.toString())
+        setIdleStatus(text, false)
     }
 
     private fun setIdleStatus(text: CharSequence, error: Boolean) {
@@ -1220,7 +1228,6 @@ class FloatingUi(private val service: ConsoleService) {
         if (consoleShown) {
             hideConsole()
             foldedForRun = true
-            Toast.makeText(service, R.string.script_running_toast, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1240,9 +1247,8 @@ class FloatingUi(private val service: ConsoleService) {
             // Failed, or over almost at once: bring the console back with the result.
             tab = Tab.LOG
             showConsole()
-        } else {
-            Toast.makeText(service, idleStatus, Toast.LENGTH_SHORT).show()
         }
+        // Otherwise no pop-up: the icon is back to normal and the status line has the result.
         foldedForRun = false
     }
 
