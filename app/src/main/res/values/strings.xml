@@ -37,7 +37,6 @@
 
     <string name="need_overlay">Allow \"Display over other apps\" first</string>
     <string name="capture_denied">Screen sharing was not allowed, so the console was not started</string>
-    <string name="console_started">Console started — tap the floating icon</string>
     <string name="need_overlay_open">To start, allow \"Display over other apps\" for RPA Console — opening that setting now</string>
     <string name="need_touch_open">Scripts need Touch control: switch on \"RPA Console touch control\" — opening that setting now</string>
     <string name="need_touch_restricted">If the switch is greyed out: App info → ⋮ → Allow restricted settings, then switch it on.</string>
@@ -51,7 +50,6 @@
     <string name="bubble_no_touch_description">RPA Console: Touch control is not working</string>
     <string name="touch_not_working">Not working</string>
     <string name="touch_broken_hint">Android stopped Touch control although its switch is on (this can happen after an update, a force stop or a crash). Tap Open settings, switch it off, then on again.</string>
-    <string name="touch_off_warning">Touch control is off: scripts will not be able to click</string>
 
     <string name="touch_service_label">RPA Console touch control</string>
     <string name="touch_service_description">Performs the taps and swipes requested by scripts you run in RPA Console. It does not read screen content and collects no data.</string>
@@ -109,7 +107,6 @@
     <string name="log_empty">Script output and errors appear here.</string>
     <string name="clipboard_empty">Nothing to paste — copy your script first</string>
     <string name="nothing_to_run">The console is empty — paste a script first</string>
-    <string name="script_running_toast">Script running — tap the icon to open the console, hold it to stop</string>
     <string name="exit_console">Close console</string>
     <string name="hide_console">Hide</string>
 
@@ -169,7 +166,7 @@
     <string name="delete_version_q">Delete v%d?</string>
     <string name="delete_version_text">Its code will be gone. The other versions stay.</string>
     <string name="last_version">This is the only version: delete the script instead</string>
-    <string name="ready_to_run">Ready: %s is in the console. Open your app, tap the &gt;_ icon and press Run.</string>
+    <string name="ready_to_run">Ready to run: %s — press Run</string>
     <string name="replace_unsaved_q">Replace the console\'s script?</string>
     <string name="replace_unsaved_text">The console has changes that are not saved (%s). Replace them with this version?</string>
     <string name="save_to_project">Save to project</string>

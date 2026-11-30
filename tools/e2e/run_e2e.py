@@ -183,10 +183,18 @@ def touch_service_bound():
 
 
 def type_text(text):
-    """Types ASCII text into the focused field. `input text` turns %s into a space."""
+    """Types ASCII text into the focused field. `input text` turns %s into a space.
+
+    The first key goes alone: it can arrive while the keyboard is still connecting to the field, and
+    keys sent right behind it could then land before it ("print" typed as "rpint")."""
     assert all(32 <= ord(c) < 127 for c in text) and "%" not in text, "ASCII without % only"
-    for i in range(0, len(text), 100):
-        chunk = text[i:i + 100].replace(" ", "%s")
+    if not text:
+        return
+    sh("input text " + shlex.quote(text[0].replace(" ", "%s")))
+    time.sleep(0.8)
+    rest = text[1:]
+    for i in range(0, len(rest), 100):
+        chunk = rest[i:i + 100].replace(" ", "%s")
         sh("input text " + shlex.quote(chunk))
 
 

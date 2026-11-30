@@ -93,6 +93,8 @@ class ConsoleService : Service() {
             main.postDelayed({ startRecording() }, 600)
         }
         if (TouchService.showsAsStopped(this)) ui?.appendLog(getString(R.string.touch_start_note))
+        pendingNote?.let { ui?.note(it) }
+        pendingNote = null
         return START_NOT_STICKY
     }
 
@@ -149,7 +151,6 @@ class ConsoleService : Service() {
             emit("● " + getString(R.string.recording_started))
         } else {
             emit(getString(R.string.recording_failed, problem))
-            Toast.makeText(this, getString(R.string.recording_failed, problem), Toast.LENGTH_LONG).show()
         }
         updateNotification(scriptRunningNow)
     }
@@ -161,7 +162,6 @@ class ConsoleService : Service() {
         val saved = recorder.stop()
         if (saved != null) {
             emit("■ " + getString(R.string.recording_saved, saved))
-            Toast.makeText(this, getString(R.string.recording_saved, saved), Toast.LENGTH_LONG).show()
         }
         updateNotification(scriptRunningNow)
     }
@@ -285,11 +285,7 @@ class ConsoleService : Service() {
     }
 
     fun onBubbleLongPress() {
-        if (interp != null) {
-            stopScript()
-        } else {
-            Toast.makeText(this, "No script is running", Toast.LENGTH_SHORT).show()
-        }
+        if (interp != null) stopScript()
     }
 
     // ----- shutting down ----------------------------------------------------------------------------
@@ -379,6 +375,23 @@ class ConsoleService : Service() {
             } else if (result != null) {
                 Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
             }
+        }
+
+        @Volatile
+        private var pendingNote: String? = null
+
+        /**
+         * Shows [text] on the console's status line and in its log, not as a pop-up. When the console
+         * is not on screen yet, it is shown when the console starts. Main thread.
+         */
+        fun note(text: String) {
+            val ui = instance?.ui
+            if (ui != null) ui.note(text) else pendingNote = text
+        }
+
+        /** Forgets a note kept for a console start that did not happen. */
+        fun dropNote() {
+            pendingNote = null
         }
 
         /** Puts a saved version of a project script into the console's editor. */

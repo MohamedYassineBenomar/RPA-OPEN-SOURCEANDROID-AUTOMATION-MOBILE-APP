@@ -68,6 +68,9 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
 - **Stop** ends the script. Holding the floating icon also stops it, without opening the console.
 - **Log** shows `print()` output and errors, with line and column. If a script fails, the console
   reopens on the log.
+- No pop-up messages cover your game: what happened (a run ending, a save, a saved screen recording,
+  what Play loaded) is shown on the console's status line and in **Log**. Only a script's own
+  `Sys.toast()` shows a pop-up.
 - **✕** (tap twice) closes the console and ends screen sharing.
 - **Projects** (second row) opens the projects picker; the name next to it shows which saved
   script is in the editor, marked *edited* when it has unsaved changes. **Save** keeps the editor
