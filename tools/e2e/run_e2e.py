@@ -258,6 +258,15 @@ def main_screen():
             xml = ui_dump()
             if node(xml, rid="playButton"):
                 return xml
+        if f'resource-id="{PKG}:id/' in xml and not node(xml, rid="overlayState"):
+            # Right screen, scrolled further down (e.g. at the recording card): back to the top.
+            for _ in range(4):
+                sh("input swipe 540 700 540 1900 200")
+                time.sleep(0.5)
+            time.sleep(1)
+            xml = ui_dump()
+            if node(xml, rid="playButton"):
+                return xml
         shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:10]
         log(f"main screen is not in front (attempt {attempt + 1}); focus: {focus_info()}; showing: {shown}")
         # A slow emulator sometimes puts up an "isn't responding" dialog. For another app (often the
@@ -574,7 +583,9 @@ def main():
     out = wait_log("typed 42", 30)
     check("a script typed into the editor runs", "typed 42" in out, out[-300:])
     time.sleep(3.5)
-    check("console comes back with the result of a short script", find_console() is not None)
+    back = check("console comes back with the result of a short script", find_console() is not None)
+    if not back:
+        log(f"windows {overlay_windows()}; app log:\n" + adb("logcat", "-d", "-v", "time", "-s", "RpaUi:I", "RpaConsole:*")[-1500:])
     screenshot("05-result")
     close_console(bubble)
 

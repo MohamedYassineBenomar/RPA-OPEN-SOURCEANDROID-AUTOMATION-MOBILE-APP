@@ -101,6 +101,7 @@ class FloatingUi(private val service: ConsoleService) {
     private var cleared: String? = null
     private var exitArmedAt = 0L
     private var foldedForRun = false
+    private var foldedAt = 0L
 
     private val log = StringBuilder()
     private val pendingLog = StringBuilder()
@@ -1228,11 +1229,17 @@ class FloatingUi(private val service: ConsoleService) {
         if (consoleShown) {
             hideConsole()
             foldedForRun = true
+            foldedAt = SystemClock.elapsedRealtime()
         }
     }
 
     fun onScriptEnded(message: String, error: Boolean) {
-        val quick = SystemClock.elapsedRealtime() - startedAt < QUICK_RUN_MS
+        // Timed from when the console folded away: how long it was out of sight, whatever the time
+        // a large script took to compile before that.
+        val now = SystemClock.elapsedRealtime()
+        val quick = now - (if (foldedForRun) foldedAt else startedAt) < QUICK_RUN_MS
+        Log.i(TAG, "run ended after ${now - startedAt} ms (folded ${if (foldedForRun) now - foldedAt else -1} ms): " +
+            "error=$error quick=$quick consoleShown=$consoleShown")
         running = false
         failed = error
         main.removeCallbacks(tick)
