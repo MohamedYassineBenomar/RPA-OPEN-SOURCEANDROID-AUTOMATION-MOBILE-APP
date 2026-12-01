@@ -35,6 +35,10 @@ class MainActivity : Activity() {
     private lateinit var speedText: TextView
     private lateinit var recordButtons: List<Button>
     private lateinit var recordText: TextView
+    private lateinit var formatButtons: List<Button>
+    private lateinit var shotBox: View
+    private lateinit var shotButtons: List<Button>
+    private lateinit var shotOther: Button
     private lateinit var importCard: View
     private lateinit var importText: TextView
     private lateinit var projectsText: TextView
@@ -115,6 +119,26 @@ class MainActivity : Activity() {
         recordText = findViewById(R.id.recordText)
         recordButtons = listOf(R.id.recordOffButton, R.id.recordRunsButton, R.id.recordSessionButton).map { findViewById(it) }
         recordButtons.forEachIndexed { mode, button -> button.setOnClickListener { chooseRecording(mode) } }
+        // Video or screenshots, in AppSettings.FORMAT_* order.
+        formatButtons = listOf(R.id.recordVideoButton, R.id.recordShotsButton).map { findViewById(it) }
+        formatButtons.forEachIndexed { format, button ->
+            button.setOnClickListener {
+                AppSettings.setRecordFormat(this, format)
+                refresh()
+            }
+        }
+        shotBox = findViewById(R.id.shotIntervalBox)
+        shotButtons = listOf(R.id.shot1Button, R.id.shot5Button, R.id.shot10Button, R.id.shot30Button).map { findViewById(it) }
+        shotButtons.forEachIndexed { i, button ->
+            val ms = AppSettings.SHOT_PRESETS_MS[i]
+            button.text = AppSettings.intervalLabel(ms)
+            button.setOnClickListener {
+                AppSettings.setShotIntervalMs(this, ms)
+                refresh()
+            }
+        }
+        shotOther = findViewById(R.id.shotOtherButton)
+        shotOther.setOnClickListener { askShotInterval() }
 
         if (Build.VERSION.SDK_INT < 33) findViewById<View>(R.id.notifyCard).visibility = View.GONE
         findViewById<TextView>(R.id.versionText).text = try {
@@ -234,13 +258,25 @@ class MainActivity : Activity() {
         recordButtons.forEachIndexed { mode, button ->
             button.setBackgroundResource(if (mode == recordMode) R.drawable.btn_selected else R.drawable.btn_secondary)
         }
-        recordText.setText(
-            when (recordMode) {
-                AppSettings.RECORD_RUNS -> R.string.record_runs_text
-                AppSettings.RECORD_SESSION -> R.string.record_session_text
-                else -> R.string.record_off_text
-            }
-        )
+        val shots = AppSettings.recordFormat(this) == AppSettings.FORMAT_SHOTS
+        formatButtons.forEachIndexed { format, button ->
+            val chosen = format == (if (shots) AppSettings.FORMAT_SHOTS else AppSettings.FORMAT_VIDEO)
+            button.setBackgroundResource(if (chosen) R.drawable.btn_selected else R.drawable.btn_secondary)
+        }
+        shotBox.visibility = if (shots) View.VISIBLE else View.GONE
+        val every = AppSettings.shotIntervalMs(this)
+        shotButtons.forEachIndexed { i, button ->
+            button.setBackgroundResource(if (AppSettings.SHOT_PRESETS_MS[i] == every) R.drawable.btn_selected else R.drawable.btn_secondary)
+        }
+        val custom = AppSettings.SHOT_PRESETS_MS.none { it == every }
+        shotOther.text = if (custom) AppSettings.intervalLabel(every) else getString(R.string.shot_other)
+        shotOther.setBackgroundResource(if (custom) R.drawable.btn_selected else R.drawable.btn_secondary)
+        val everyLabel = AppSettings.intervalLabel(every)
+        recordText.text = when (recordMode) {
+            AppSettings.RECORD_RUNS -> if (shots) getString(R.string.record_runs_shots_text, everyLabel) else getString(R.string.record_runs_text)
+            AppSettings.RECORD_SESSION -> if (shots) getString(R.string.record_session_shots_text, everyLabel) else getString(R.string.record_session_text)
+            else -> getString(R.string.record_off_text)
+        }
 
         val paced = AppSettings.captureMs(this) > 0
         speedCompat.setBackgroundResource(if (paced) R.drawable.btn_selected else R.drawable.btn_secondary)
@@ -284,6 +320,32 @@ class MainActivity : Activity() {
     }
 
     private var pendingRecordMode = AppSettings.RECORD_OFF
+
+    /** Lets the user type any time between screenshots, in seconds. */
+    private fun askShotInterval() {
+        val ui = Views(this)
+        val current = AppSettings.shotIntervalMs(this)
+        val input = ui.input(getString(R.string.shot_other_hint), AppSettings.intervalLabel(current).removeSuffix(" s").takeIf { current < 60_000L } ?: (current / 1000L).toString())
+        input.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+        input.setSelection(input.text.length)
+        val dialog = ui.dialog()
+            .setTitle(R.string.shot_other_title)
+            .setView(ui.dialogBody(ui.label(getString(R.string.shot_other_hint)), input))
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        // Checked before closing, so a mistyped value can be corrected in place.
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val ms = AppSettings.parseInterval(input.text.toString())
+            if (ms == null) {
+                input.error = getString(R.string.shot_other_error)
+            } else {
+                AppSettings.setShotIntervalMs(this, ms)
+                dialog.dismiss()
+                refresh()
+            }
+        }
+    }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

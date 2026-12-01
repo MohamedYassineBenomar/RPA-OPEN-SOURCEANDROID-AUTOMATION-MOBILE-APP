@@ -71,7 +71,21 @@
     <string name="record_off_text">Off: nothing is recorded.</string>
     <string name="record_runs_text">Each run: every script run is recorded into its own video, from when the console folds away until just after the script ends. Videos go to your gallery, in Movies → RPA Console. Scripts run normally while recording.</string>
     <string name="record_session_text">Whole time: the screen is recorded from Start console until the console is closed, into one video in your gallery (Movies → RPA Console). Scripts run normally while recording. Applies from the next Start console.</string>
-    <string name="record_needs_storage">Saving videos needs storage access on this Android version</string>
+    <string name="record_needs_storage">Saving videos and screenshots needs storage access on this Android version</string>
+    <string name="record_format_label">Save as</string>
+    <string name="record_video">Video</string>
+    <string name="record_shots">Screenshots</string>
+    <string name="shot_every_label">One screenshot every</string>
+    <string name="shot_other">Other…</string>
+    <string name="shot_other_title">Time between screenshots</string>
+    <string name="shot_other_hint">Seconds, e.g. 2 or 0.5</string>
+    <string name="shot_other_error">Enter seconds from 0.5 to 3600</string>
+    <string name="record_runs_shots_text">Each run: during every script run a screenshot is taken every %1$s, from when the console folds away until just after the script ends. Each run gets its own folder in your gallery: Pictures → RPA Console. Scripts run normally meanwhile.</string>
+    <string name="record_session_shots_text">Whole time: a screenshot every %1$s from Start console until the console is closed, all in one folder in your gallery (Pictures → RPA Console). Scripts run normally meanwhile. Applies from the next Start console.</string>
+    <string name="shots_started">Taking a screenshot every %s</string>
+    <string name="shots_failed">Screenshots could not start: %s</string>
+    <string name="shot_save_failed">A screenshot could not be saved: %s</string>
+    <string name="notif_shots">● taking screenshots</string>
     <string name="notif_exit">Exit</string>
 
     <string name="run">Run</string>
@@ -193,6 +207,10 @@
     <string name="already_saved">Already saved: "%1$s" v%2$d has the same code</string>
     <string name="save_failed">Could not save: %s</string>
 
+    <plurals name="shots_saved">
+        <item quantity="one">%1$d screenshot saved: %2$s</item>
+        <item quantity="other">%1$d screenshots saved: %2$s</item>
+    </plurals>
     <plurals name="projects">
         <item quantity="one">%d project</item>
         <item quantity="other">%d projects</item>
