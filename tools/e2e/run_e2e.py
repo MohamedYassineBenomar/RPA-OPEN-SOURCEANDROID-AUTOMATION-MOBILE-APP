@@ -258,6 +258,15 @@ def main_screen():
             xml = ui_dump()
             if node(xml, rid="playButton"):
                 return xml
+        if f'resource-id="{PKG}:id/' in xml and not node(xml, rid="overlayState"):
+            # Right screen, scrolled further down (e.g. at the recording card): back to the top.
+            for _ in range(4):
+                sh("input swipe 540 700 540 1900 200")
+                time.sleep(0.5)
+            time.sleep(1)
+            xml = ui_dump()
+            if node(xml, rid="playButton"):
+                return xml
         shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:10]
         log(f"main screen is not in front (attempt {attempt + 1}); focus: {focus_info()}; showing: {shown}")
         # A slow emulator sometimes puts up an "isn't responding" dialog. For another app (often the
@@ -452,6 +461,7 @@ def wait_log(marker, seconds):
     return script_log()
 
 
+SHOTS_SCRIPT = 'print("SHOTS-START"); wait(4000); print("SHOTS-END");'
 MAIN_SCRIPT = (
     'var t=OnScreenText(200,700);t.setTextSize(30);t.setText("HELLO 42");'
     't.setTextColor(Color("#000000"));t.setBackgroundColor(Color("#FF8000"));t.clickable(true);t.show();'
@@ -573,7 +583,9 @@ def main():
     out = wait_log("typed 42", 30)
     check("a script typed into the editor runs", "typed 42" in out, out[-300:])
     time.sleep(3.5)
-    check("console comes back with the result of a short script", find_console() is not None)
+    back = check("console comes back with the result of a short script", find_console() is not None)
+    if not back:
+        log(f"windows {overlay_windows()}; app log:\n" + adb("logcat", "-d", "-v", "time", "-s", "RpaUi:I", "RpaConsole:*")[-1500:])
     screenshot("05-result")
     close_console(bubble)
 
@@ -782,6 +794,51 @@ def main():
             sizes = [int(n) for n in re.findall(r"\s(\d+)\s+\d{4}-\d\d-\d\d", listing)]
             check("the recording is saved as a video in Movies/RPA Console",
                   "Screen recording saved" in out and ".mp4" in listing and any(n > 20000 for n in sizes), listing[-300:])
+        # --- screenshots instead of a video: one every second of the run, into the gallery ----------
+        shots_btn = main_find("recordShotsButton")
+        if check("main screen offers screenshots instead of a video", shots_btn is not None):
+            tap(*shots_btn[1])
+            time.sleep(1)
+            one = main_find("shot1Button")
+            if check("screenshots offer a choice of interval", one is not None):
+                tap(*one[1])
+                time.sleep(1)
+            sh("input keyevent KEYCODE_HOME")
+            time.sleep(1.5)
+            if check("script shared for the run with screenshots", share_script(SHOTS_SCRIPT)):
+                press_run(con, bubble)
+                wait_log("SHOTS-END", 40)
+                wait_for(lambda: "screenshots saved" in script_log() or "screenshot saved" in script_log()
+                         or "could not" in script_log(), 20)
+                out = script_log()
+                log("screenshot run log:\n" + out)
+                check("a run takes a screenshot every second", "Taking a screenshot every 1 s" in out, out[-300:])
+                listing = sh('ls -lR "/sdcard/Pictures/RPA Console/"')
+                log("screenshots: " + listing.strip()[-600:])
+                jpgs = re.findall(r"\s(\d+)\s+\d{4}-\d\d-\d\d\s+\d\d:\d\d\s+(\d{4} [\d.]+\.jpg)", listing)
+                check("the screenshots are saved in Pictures/RPA Console",
+                      "screenshots saved: Pictures/RPA Console/RPA Console " in out and len(jpgs) >= 3
+                      and all(int(size) > 5000 for size, _ in jpgs), f"{len(jpgs)} pictures")
+                folders = re.findall(r"^/sdcard/Pictures/RPA Console/(RPA Console [^:]+):", listing, re.M)
+                if jpgs and folders:
+                    local = os.path.join(OUT, "shot.jpg")
+                    adb("pull", f"/sdcard/Pictures/RPA Console/{folders[-1]}/{jpgs[0][1]}", local)
+                    try:
+                        from PIL import Image
+                        img = Image.open(local).convert("RGB")
+                        m = re.search(r"(\d+)x(\d+)", sh("wm size").strip().splitlines()[-1])
+                        screen = (int(m.group(1)), int(m.group(2))) if m else None
+                        colours = len(img.resize((64, 64)).getcolors(64 * 64) or [])
+                        check("a screenshot is the whole screen", screen is not None and img.size == screen,
+                              f"{img.size} vs {screen}")
+                        check("a screenshot shows the screen, not a blank picture", colours > 20, f"{colours} colours")
+                        thumbnail(local, "screenshot", width=200)
+                    except Exception as e:
+                        check("a screenshot can be opened as a picture", False, str(e))
+        video = main_find("recordVideoButton")
+        if video:
+            tap(*video[1])
+            time.sleep(1)
         off = main_find("recordOffButton")
         if off:
             tap(*off[1])

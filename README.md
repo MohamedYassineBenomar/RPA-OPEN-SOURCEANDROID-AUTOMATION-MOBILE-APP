@@ -135,9 +135,18 @@ in your gallery under **Movies → RPA Console** like any other video:
   after the script ends.
 - **Whole time** — one video from **Start console** until the console is closed.
 
+**Save as** chooses what a recording makes:
+
+- **Video** — as above, in **Movies → RPA Console**.
+- **Screenshots** — a picture of the screen at a fixed interval instead of a video: pick **1 s**,
+  **5 s**, **10 s** or **30 s**, or **Other…** to type any time from 0.5 to 3600 seconds. Each
+  recording (each run, or the whole time) gets its own folder in your gallery, under
+  **Pictures → RPA Console**, with the pictures numbered in order (`0001 10.58.04.jpg`, …).
+
 Scripts run normally while recording: the recording reuses the screen share the console already has,
-and on Android 10 and later each frame goes to the video without being copied. Videos have no
-sound. On Android 8 and 9 the app asks once for storage access to save them.
+and on Android 10 and later each frame goes to the video without being copied; a screenshot is
+copied in a few milliseconds and saved in the background. Videos have no sound. On Android 8 and 9
+the app asks once for storage access to save videos and screenshots.
 
 ### Script speed
 

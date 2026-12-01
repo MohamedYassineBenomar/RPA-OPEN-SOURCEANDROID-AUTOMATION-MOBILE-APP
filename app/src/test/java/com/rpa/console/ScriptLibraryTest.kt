@@ -219,3 +219,29 @@ class ScreenRecorderSizeTest {
         org.junit.Assert.assertTrue(w % 16 == 0 && h % 16 == 0 && w <= 1088 && h <= 1920)
     }
 }
+
+class ShotIntervalTest {
+    @org.junit.Test
+    fun intervalsAreWrittenAsPeopleSayThem() {
+        org.junit.Assert.assertEquals("0.5 s", AppSettings.intervalLabel(500))
+        org.junit.Assert.assertEquals("1 s", AppSettings.intervalLabel(1_000))
+        org.junit.Assert.assertEquals("2.5 s", AppSettings.intervalLabel(2_500))
+        org.junit.Assert.assertEquals("30 s", AppSettings.intervalLabel(30_000))
+        org.junit.Assert.assertEquals("2 min", AppSettings.intervalLabel(120_000))
+        org.junit.Assert.assertEquals("1 min 30 s", AppSettings.intervalLabel(90_000))
+    }
+
+    @org.junit.Test
+    fun typedSecondsAreReadOrRefused() {
+        org.junit.Assert.assertEquals(2_000L, AppSettings.parseInterval("2"))
+        org.junit.Assert.assertEquals(500L, AppSettings.parseInterval(" 0.5 "))
+        org.junit.Assert.assertEquals(1_500L, AppSettings.parseInterval("1,5"))
+        org.junit.Assert.assertEquals(10_000L, AppSettings.parseInterval("10 s"))
+        org.junit.Assert.assertEquals(3_600_000L, AppSettings.parseInterval("3600"))
+        org.junit.Assert.assertNull("too short", AppSettings.parseInterval("0.2"))
+        org.junit.Assert.assertNull("too long", AppSettings.parseInterval("4000"))
+        org.junit.Assert.assertNull(AppSettings.parseInterval("abc"))
+        org.junit.Assert.assertNull(AppSettings.parseInterval(""))
+        org.junit.Assert.assertNull(AppSettings.parseInterval("NaN"))
+    }
+}

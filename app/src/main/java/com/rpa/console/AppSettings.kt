@@ -30,4 +30,57 @@ object AppSettings {
     fun setRecordMode(context: Context, mode: Int) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_RECORD, mode).apply()
     }
+
+    // What a recording makes: a video, or screenshots at a chosen interval.
+    const val FORMAT_VIDEO = 0
+    const val FORMAT_SHOTS = 1
+    private const val KEY_FORMAT = "record_format"
+    private const val KEY_SHOT_MS = "shot_interval_ms"
+    const val DEFAULT_SHOT_MS = 5_000L
+    const val MIN_SHOT_MS = 500L
+    const val MAX_SHOT_MS = 3_600_000L
+
+    /** The intervals offered as buttons; any other one can be typed. */
+    val SHOT_PRESETS_MS = longArrayOf(1_000L, 5_000L, 10_000L, 30_000L)
+
+    fun recordFormat(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_FORMAT, FORMAT_VIDEO)
+
+    fun setRecordFormat(context: Context, format: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_FORMAT, format).apply()
+    }
+
+    /** Milliseconds between two screenshots. */
+    fun shotIntervalMs(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_SHOT_MS, DEFAULT_SHOT_MS)
+            .coerceIn(MIN_SHOT_MS, MAX_SHOT_MS)
+
+    fun setShotIntervalMs(context: Context, ms: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_SHOT_MS, ms.coerceIn(MIN_SHOT_MS, MAX_SHOT_MS)).apply()
+    }
+
+    /** An interval as people say it: "0.5 s", "5 s", "2 min", "1 min 30 s". */
+    fun intervalLabel(ms: Long): String {
+        if (ms < 60_000L) {
+            val text = if (ms % 1000L == 0L) (ms / 1000L).toString()
+            else String.format(java.util.Locale.US, "%.1f", ms / 1000.0).removeSuffix(".0")
+            return "$text s"
+        }
+        val minutes = ms / 60_000L
+        val seconds = (ms % 60_000L) / 1000L
+        return if (seconds == 0L) "$minutes min" else "$minutes min $seconds s"
+    }
+
+    /**
+     * Seconds typed by the user ("2", "0.5", "1,5", "10 s") as milliseconds, or null when it is not
+     * a number from 0.5 to 3600.
+     */
+    fun parseInterval(text: String): Long? {
+        val number = text.trim().lowercase(java.util.Locale.US).removeSuffix("s").trim().replace(',', '.')
+        val seconds = number.toDoubleOrNull() ?: return null
+        if (seconds.isNaN() || seconds.isInfinite()) return null
+        val ms = Math.round(seconds * 1000.0)
+        return if (ms in MIN_SHOT_MS..MAX_SHOT_MS) ms else null
+    }
 }

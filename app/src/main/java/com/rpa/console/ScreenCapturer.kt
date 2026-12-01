@@ -158,6 +158,18 @@ class ScreenCapturer(
         }
     }
 
+    /**
+     * Runs [use] with the newest frame, for a screenshot. The frame is only valid during the call,
+     * which holds up screen reads, so [use] should only copy it. Null when there is no frame yet.
+     */
+    fun <T> withLatest(use: (Image) -> T): T? {
+        synchronized(lock) {
+            if (released) return null
+            val img = latest ?: return null
+            return use(img)
+        }
+    }
+
     /** Follows screen rotation: the mirror and the reader are resized to the new screen size. */
     private fun resizeIfNeeded() {
         val size = screenSize()

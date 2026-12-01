@@ -37,6 +37,12 @@ class ConsoleService : Service() {
     private var overlays: OverlayManager? = null
     private val ocr = OcrEngine()
     private val recorder = ScreenRecorder(this)
+    private val shooter = ScreenShooter(this, { capturer }) { problem ->
+        main.post { emit(getString(R.string.shot_save_failed, problem)) }
+    }
+
+    /** Recording the screen, as a video or as screenshots. */
+    private val recording get() = recorder.recording || shooter.active
     private var scriptRunningNow = false
 
     private var interp: Interp? = null
@@ -125,7 +131,11 @@ class ConsoleService : Service() {
             .setContentTitle(getString(R.string.notif_title))
             .setContentText(
                 getString(if (scriptRunning) R.string.notif_text_running else R.string.notif_text_idle) +
-                    if (recorder.recording) " · " + getString(R.string.notif_recording) else ""
+                    when {
+                        recorder.recording -> " · " + getString(R.string.notif_recording)
+                        shooter.active -> " · " + getString(R.string.notif_shots)
+                        else -> ""
+                    }
             )
             .setContentIntent(open)
             .setOngoing(true)
@@ -141,26 +151,38 @@ class ConsoleService : Service() {
 
     private val stopRunRecording = Runnable { stopRecording() }
 
-    /** Starts recording the screen into a video, if not already. Main thread. */
+    /** Starts recording the screen into a video or screenshots, if not already. Main thread. */
     private fun startRecording() {
         val c = capturer ?: return
         main.removeCallbacks(stopRunRecording)
-        if (recorder.recording) return
-        val problem = recorder.start(c.width, c.height)
-        if (problem == null) {
-            emit("● " + getString(R.string.recording_started))
+        if (recording) return
+        if (AppSettings.recordFormat(this) == AppSettings.FORMAT_SHOTS) {
+            val every = AppSettings.shotIntervalMs(this)
+            val problem = shooter.start(every)
+            if (problem == null) {
+                emit("● " + getString(R.string.shots_started, AppSettings.intervalLabel(every)))
+            } else {
+                emit(getString(R.string.shots_failed, problem))
+            }
         } else {
-            emit(getString(R.string.recording_failed, problem))
+            val problem = recorder.start(c.width, c.height)
+            if (problem == null) {
+                emit("● " + getString(R.string.recording_started))
+            } else {
+                emit(getString(R.string.recording_failed, problem))
+            }
         }
         updateNotification(scriptRunningNow)
     }
 
-    /** Ends the video and saves it to the gallery. Main thread. */
+    /** Ends the recording and saves it to the gallery. Main thread. */
     private fun stopRecording() {
         main.removeCallbacks(stopRunRecording)
-        if (!recorder.recording) return
-        val saved = recorder.stop()
-        if (saved != null) {
+        if (!recording) return
+        shooter.stop()?.let { (count, where) ->
+            emit("■ " + resources.getQuantityString(R.plurals.shots_saved, count, count, where))
+        }
+        recorder.stop()?.let { saved ->
             emit("■ " + getString(R.string.recording_saved, saved))
         }
         updateNotification(scriptRunningNow)
@@ -259,8 +281,8 @@ class ConsoleService : Service() {
         ui?.onScriptEnded(message, error != null)
         scriptRunningNow = false
         updateNotification(false)
-        // A run's video ends a moment after the script, to show how it left the screen.
-        if (AppSettings.recordMode(this) == AppSettings.RECORD_RUNS && recorder.recording) {
+        // A run's recording ends a moment after the script, to show how it left the screen.
+        if (AppSettings.recordMode(this) == AppSettings.RECORD_RUNS && recording) {
             main.postDelayed(stopRunRecording, 800)
         }
     }
