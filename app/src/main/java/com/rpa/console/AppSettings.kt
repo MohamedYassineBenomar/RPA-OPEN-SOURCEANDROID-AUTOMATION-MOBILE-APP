@@ -31,6 +31,16 @@ object AppSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_RECORD, mode).apply()
     }
 
+    // While a script runs, the user's touches on the screen are ignored (all but the floating icon).
+    private const val KEY_TOUCH_LOCK = "touch_lock"
+
+    fun touchLock(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_TOUCH_LOCK, true)
+
+    fun setTouchLock(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_TOUCH_LOCK, on).apply()
+    }
+
     // What a recording makes: a video, or screenshots at a chosen interval.
     const val FORMAT_VIDEO = 0
     const val FORMAT_SHOTS = 1

@@ -176,6 +176,123 @@ class FloatingUi(private val service: ConsoleService) {
     /** Scripts could not click: Touch control is off, or stopped (see [TouchService.showsAsStopped]). */
     private fun noTouch() = TouchService.showsAsStopped(service)
 
+    // ----- touch lock -------------------------------------------------------------------------------
+
+    /** A clear window over the whole screen that catches the user's touches while a script runs. */
+    @Volatile
+    private var lock: View? = null
+    private var lockAside = false
+    private var lastPulse = 0L
+
+    // The last touch-down the lock caught: where and when (uptime ms). Written on the main thread.
+    @Volatile private var caughtX = -1
+    @Volatile private var caughtY = -1
+    @Volatile private var caughtAt = 0L
+
+    /** True while the touch lock is on. Any thread. */
+    val touchLocked: Boolean get() = lock != null
+
+    /**
+     * Ignores the user's touches on the screen while a script runs, so nothing can disturb it. Only
+     * the icon (tap: console, hold: stop) and the console, when opened, stay usable: they are on top.
+     */
+    private fun lockTouches() {
+        if (lock != null || !AppSettings.touchLock(service)) return
+        val v = View(service)
+        v.setOnTouchListener(LockTouch())
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Never focusable: the game keeps its focus, and so does not pause.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            title = "RPA Console touch lock"
+            if (Build.VERSION.SDK_INT >= 30) {
+                fitInsetsTypes = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        try {
+            wm.addView(v, lp)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not lock touches", e)
+            return
+        }
+        lock = v
+        lockAside = false
+        caughtAt = 0L
+        // Windows added later are on top: put the console (if open) and the icon back above the lock.
+        val r = root
+        val clp = consoleLp
+        if (consoleShown && r != null && clp != null) {
+            try {
+                wm.removeViewImmediate(r)
+                wm.addView(r, clp)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not raise the console", e)
+            }
+        }
+        raiseBubble()
+        Log.i(TAG, "touches locked")
+    }
+
+    private fun unlockTouches() {
+        val v = lock ?: return
+        lock = null
+        try {
+            wm.removeViewImmediate(v)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not remove the touch lock", e)
+        }
+        Log.i(TAG, "touches unlocked")
+    }
+
+    /** Takes the lock off screen for the length of a script's touch, or puts it back. */
+    fun setLockAside(aside: Boolean) {
+        val v = lock ?: return
+        lockAside = aside
+        v.visibility = if (aside) View.INVISIBLE else View.VISIBLE
+    }
+
+    /** True when the lock caught a touch-down near ([x], [y]) since [since]: a script touch it should not have. */
+    fun lockCaught(x: Int, y: Int, since: Long): Boolean =
+        caughtAt >= since && Math.abs(caughtX - x) <= 3 && Math.abs(caughtY - y) <= 3
+
+    private inner class LockTouch : View.OnTouchListener {
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                caughtX = e.rawX.toInt()
+                caughtY = e.rawY.toInt()
+                caughtAt = SystemClock.uptimeMillis()
+                if (!lockAside) {
+                    // The user touched the screen: nothing happens, and the icon shows where to go.
+                    Log.i(TAG, "touch blocked at ${caughtX},${caughtY}")
+                    pulseBubble()
+                }
+            }
+            return true // swallowed: it never reaches the app underneath
+        }
+    }
+
+    /** A short shrink of the icon and a tick: "touches are locked, use me". At most every 0.6 s. */
+    private fun pulseBubble() {
+        if (!bubbleAdded || bubbleAside) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPulse < 600) return
+        lastPulse = now
+        bubble.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        bubble.animate().cancel()
+        bubble.animate().scaleX(0.8f).scaleY(0.8f).setDuration(110).withEndAction {
+            bubble.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+        }.start()
+    }
+
     private fun systemDimen(name: String): Int {
         @SuppressLint("DiscouragedApi", "InternalInsetResource")
         val id = service.resources.getIdentifier(name, "dimen", "android")
@@ -1231,9 +1348,11 @@ class FloatingUi(private val service: ConsoleService) {
             foldedForRun = true
             foldedAt = SystemClock.elapsedRealtime()
         }
+        lockTouches()
     }
 
     fun onScriptEnded(message: String, error: Boolean) {
+        unlockTouches()
         // Timed from when the console folded away: how long it was out of sight, whatever the time
         // a large script took to compile before that.
         val now = SystemClock.elapsedRealtime()
@@ -1325,6 +1444,7 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     fun destroy() {
+        unlockTouches()
         TouchService.removeListener(touchListener)
         main.removeCallbacksAndMessages(null)
         if (root != null) ScriptStore.save(service, editor.text.toString())

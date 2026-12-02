@@ -128,12 +128,17 @@ def node(xml, rid=None, text_re=None, desc_re=None):
     return None
 
 
-def overlay_windows():
-    """Frames of this app's overlay windows, from the window manager: [(x1, y1, x2, y2), ...]."""
+def overlay_windows(lock=False):
+    """Frames of this app's overlay windows, from the window manager: [(x1, y1, x2, y2), ...].
+
+    The touch lock (a clear window over the whole screen while a script runs) is left out, or with
+    [lock] is the only one returned."""
     dump = sh("dumpsys window windows")
     frames = []
     for block in re.split(r"\n\s*Window #\d+ ", dump):
         if f"package={PKG}" not in block or "ty=APPLICATION_OVERLAY" not in block:
+            continue
+        if ("touch lock" in block.split("\n", 1)[0]) != lock:
             continue
         m = re.search(r"(?:\bframe|mFrame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
         if m:
@@ -147,6 +152,11 @@ def find_bubble():
         if w == h and 0 < w < 400:
             return f
     return None
+
+
+def find_lock():
+    frames = overlay_windows(lock=True)
+    return frames[0] if frames else None
 
 
 def find_console():
@@ -627,6 +637,24 @@ def main():
         press_run(con, bubble)
         out = wait_log("TICK3", 20)
         check("endless script is running", "TICK3" in out)
+
+        # The touch lock: a touch on the screen is swallowed, the icon still opens the console.
+        lock = wait_for(find_lock, 5)
+        w, h = (lock[2] - lock[0], lock[3] - lock[1]) if lock else (0, 0)
+        check("a running script locks touches on the whole screen", w >= 1000 and h >= 1800, str(lock))
+        before = focus_info()
+        adb("logcat", "-c")
+        tap(300, 1700)
+        time.sleep(1.5)
+        ui_log = adb("logcat", "-d", "-v", "raw", "-s", "RpaUi:I")
+        check("a touch on the screen while a script runs is swallowed", "touch blocked at 300,1700" in ui_log,
+              ui_log[-300:])
+        def focused_app(info):
+            apps = re.findall(r"mFocusedApp=(\S+)", info)
+            return apps[-1] if apps else ""
+        after = focus_info()
+        check("the swallowed touch does not reach the app underneath", focused_app(before) == focused_app(after), after)
+        check("the script keeps running under the lock", bool(re.search(r"TICK\d+", script_log())), script_log()[-200:])
         open_console(bubble)
         time.sleep(1)
         screenshot("07-running-console")
@@ -634,6 +662,7 @@ def main():
         wait_for(lambda: "■" in script_log(), 10)
         out = script_log()
         check("Stop button stops the script", "■" in out, out[-200:])
+        check("the touch lock ends with the script", wait_for(lambda: find_lock() is None, 5), str(find_lock()))
         ticks = len(re.findall(r"TICK", script_log()))
         time.sleep(1.5)
         check("no output after Stop", len(re.findall(r"TICK", script_log())) == ticks)

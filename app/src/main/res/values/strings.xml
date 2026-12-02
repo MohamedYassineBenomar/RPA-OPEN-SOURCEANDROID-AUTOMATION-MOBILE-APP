@@ -72,6 +72,11 @@
     <string name="record_runs_text">Each run: every script run is recorded into its own video, from when the console folds away until just after the script ends. Videos go to your gallery, in Movies → RPA Console. Scripts run normally while recording.</string>
     <string name="record_session_text">Whole time: the screen is recorded from Start console until the console is closed, into one video in your gallery (Movies → RPA Console). Scripts run normally while recording. Applies from the next Start console.</string>
     <string name="record_needs_storage">Saving videos and screenshots needs storage access on this Android version</string>
+    <string name="touch_lock_title">Touch lock while a script runs</string>
+    <string name="touch_lock_on">On</string>
+    <string name="touch_lock_off">Off</string>
+    <string name="touch_lock_on_text">On: while a script runs, your touches on the screen are ignored, so nothing can disturb it; the icon shrinks briefly when you touch. Only the floating icon still works: tap it to open the console (Stop is there), hold it to stop the script. The script\'s own clicks go through as usual. The status bar, Home and Back are not blocked.</string>
+    <string name="touch_lock_off_text">Off: you can touch the screen while a script runs.</string>
     <string name="record_format_label">Save as</string>
     <string name="record_video">Video</string>
     <string name="record_shots">Screenshots</string>

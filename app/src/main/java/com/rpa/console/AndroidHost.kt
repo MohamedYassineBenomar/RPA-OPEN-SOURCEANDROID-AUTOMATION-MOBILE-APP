@@ -10,6 +10,7 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -82,26 +83,43 @@ class AndroidHost(
     private fun clampX(x: Int): Float = x.coerceIn(0, Math.max(0, capturer.width - 1)).toFloat()
     private fun clampY(y: Int): Float = y.coerceIn(0, Math.max(0, capturer.height - 1)).toFloat()
 
-    private fun send(path: Path, durationMs: Long, underIcon: Boolean) {
+    /** Sends a touch along [path], which starts at ([x], [y]). */
+    private fun send(path: Path, durationMs: Long, x: Int, y: Int) {
         val service = touch()
+        val underIcon = icon.covers(x, y)
+        // The touch lock catches every touch, the script's too: it steps aside for this one.
+        val locked = icon.touchLocked
         val delivered = try {
-            if (underIcon) {
-                // The floating icon is in the way: take it off screen for the length of the touch.
+            if (underIcon || locked) {
+                // Take the icon (when the touch lands on it) and the lock off screen for the touch.
                 val hidden = CountDownLatch(1)
                 main.post {
-                    icon.setAside(true)
+                    if (underIcon) icon.setAside(true)
+                    if (locked) icon.setLockAside(true)
                     hidden.countDown()
                 }
                 hidden.await(1, TimeUnit.SECONDS)
                 Thread.sleep(ICON_ASIDE_SETTLE_MS)
             }
-            service.perform(path, durationMs)
+            val sentAt = SystemClock.uptimeMillis()
+            var ok = service.perform(path, durationMs)
+            if (locked && caughtByLock(x, y, sentAt)) {
+                // Android had not moved the lock aside in time and it caught the touch: send it again.
+                Thread.sleep(ICON_ASIDE_SETTLE_MS)
+                ok = service.perform(path, durationMs)
+            }
+            ok
         } catch (e: InterruptedException) {
             throw StopSignal()
         } catch (e: RuntimeException) {
             throw ScriptError("The touch could not be sent: ${e.message ?: e.javaClass.simpleName}")
         } finally {
-            if (underIcon) main.post { icon.setAside(false) }
+            if (underIcon || locked) {
+                main.post {
+                    if (underIcon) icon.setAside(false)
+                    if (locked) icon.setLockAside(false)
+                }
+            }
         }
         if (!delivered && !warnedCancelled) {
             warnedCancelled = true
@@ -115,7 +133,7 @@ class AndroidHost(
         val path = Path()
         path.moveTo(px, py)
         path.lineTo(px, py)
-        send(path, holdMs, icon.covers(px.toInt(), py.toInt()))
+        send(path, holdMs, px.toInt(), py.toInt())
     }
 
     override fun swipe(xs: IntArray, ys: IntArray, count: Int, durationMs: Long) {
@@ -125,7 +143,16 @@ class AndroidHost(
         for (i in 1 until count) path.lineTo(clampX(xs[i]), clampY(ys[i]))
         if (count == 1) path.lineTo(clampX(xs[0]), clampY(ys[0]))
         // A swipe is caught by whatever window is under its first point.
-        send(path, durationMs, icon.covers(clampX(xs[0]).toInt(), clampY(ys[0]).toInt()))
+        send(path, durationMs, clampX(xs[0]).toInt(), clampY(ys[0]).toInt())
+    }
+
+    /** True when the touch lock caught a touch at ([x], [y]) since [since]: the script's own. */
+    private fun caughtByLock(x: Int, y: Int, since: Long): Boolean {
+        // Let the main thread take in a touch that has just arrived.
+        val seen = CountDownLatch(1)
+        main.post { seen.countDown() }
+        seen.await(200, TimeUnit.MILLISECONDS)
+        return icon.lockCaught(x, y, since)
     }
 
     override fun sleep(ms: Long) {
@@ -230,4 +257,13 @@ interface FloatingIcon {
 
     /** Hides or restores the icon. Called on the main thread. */
     fun setAside(aside: Boolean)
+
+    /** True while the touch lock is on, so a script's touch must take it aside. Any thread. */
+    val touchLocked: Boolean
+
+    /** Takes the touch lock off screen for a script's touch, or puts it back. Main thread. */
+    fun setLockAside(aside: Boolean)
+
+    /** True when the touch lock caught a touch starting at ([x], [y]) since [since] (uptime ms). */
+    fun lockCaught(x: Int, y: Int, since: Long): Boolean
 }
