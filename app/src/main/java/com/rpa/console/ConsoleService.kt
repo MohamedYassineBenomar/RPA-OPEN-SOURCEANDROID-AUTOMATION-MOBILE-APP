@@ -213,6 +213,14 @@ class ConsoleService : Service() {
             override fun setAside(aside: Boolean) {
                 ui?.setBubbleAside(aside)
             }
+
+            override val touchLocked: Boolean get() = ui?.touchLocked ?: false
+
+            override fun setLockAside(aside: Boolean) {
+                ui?.setLockAside(aside)
+            }
+
+            override fun lockCaught(x: Int, y: Int, since: Long): Boolean = ui?.lockCaught(x, y, since) ?: false
         }
         val host = AndroidHost(this, c, o, ocr, icon, AppSettings.captureMs(this)) { line -> emit(line) }
         val rt = Interp(host)

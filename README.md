@@ -126,6 +126,14 @@ computer) and link it to a version:
 Scripts are stored on the phone only, inside the app. Uninstalling the app deletes them; updating
 it keeps them.
 
+### Touch lock
+
+While a script runs, your touches on the screen are ignored, so a stray tap cannot disturb it. Only
+the floating icon still works: **tap** it to open the console (with **Stop**), **hold** it to stop
+the script. Touching anywhere else does nothing; the icon shrinks for a moment to show where to go.
+The script's own clicks and swipes go through as usual. The status bar, Home and Back are not
+blocked. **Touch lock while a script runs** on the main screen turns it off (it is on by default).
+
 ### Screen recording
 
 On the main screen, **Screen recording** can record the screen automatically into a video, saved
