@@ -131,8 +131,10 @@ it keeps them.
 While a script runs, your touches on the screen are ignored, so a stray tap cannot disturb it. Only
 the floating icon still works: **tap** it to open the console (with **Stop**), **hold** it to stop
 the script. Touching anywhere else does nothing; the icon shrinks for a moment to show where to go.
-The script's own clicks and swipes go through as usual. The status bar, Home and Back are not
-blocked. **Touch lock while a script runs** on the main screen turns it off (it is on by default).
+The script's own clicks and swipes go through as usual: the lock steps aside for them (once for a
+quick series of clicks, not for each one) and comes back 0.4 s after the last. The status bar, Home
+and Back are not blocked. **Touch lock while a script runs** on the main screen turns it off (it is
+on by default).
 
 ### Screen recording
 
@@ -162,7 +164,16 @@ Scripts written for Macrorify often measure time by counting loop rounds, so the
 long a round takes there. The interpreter here is several times faster, so by default each look at
 the live screen (`Color.get`, `Color.getAll`, `getColors`) is paced to take about 25 ms, roughly
 what a screenshot costs in Macrorify. Text reads are not paced. Choose **Maximum** on the main screen to remove that pacing
-for scripts written for this app. Reads from a `Cache.screen()` snapshot are never paced.
+for scripts written for this app, and for scripts that time themselves with `Sys.elapsedTime()`
+rather than by counting rounds. Reads from a `Cache.screen()` snapshot are never paced.
+
+### Battery and speed
+
+The console stays light while it waits: the screen mirror rests whenever no script runs and nothing
+is recorded (Android then does not draw the screen a second time for it), and a script reads the
+newest frame only when it looks at the screen, not every frame the display shows. The text reader
+loads only when a script that reads text runs. On-screen text a script
+updates in a loop is redrawn only when it actually changes.
 
 ### If something does not work
 

@@ -79,7 +79,7 @@ class ConsoleService : Service() {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val p = manager.getMediaProjection(code, data) ?: throw IllegalStateException("screen sharing was refused")
             projection = p
-            val c = ScreenCapturer(this, p) { main.post { onCaptureEnded() } }
+            val c = ScreenCapturer(this, p, { main.post { onCaptureEnded() } }) { main.post { ui?.nudgeScreen() } }
             c.start()
             c.recorder = recorder
             capturer = c
@@ -93,7 +93,8 @@ class ConsoleService : Service() {
         ui = FloatingUi(this).also { it.show() }
         isRunning = true
         instance = this
-        ocr.warmUp()
+        // Nothing needs the screen yet: the mirror rests until a script runs or a recording starts.
+        updateMirror()
         if (AppSettings.recordMode(this) == AppSettings.RECORD_SESSION) {
             // Give the mirror a moment to deliver its first frame.
             main.postDelayed({ startRecording() }, 600)
@@ -172,6 +173,7 @@ class ConsoleService : Service() {
                 emit(getString(R.string.recording_failed, problem))
             }
         }
+        updateMirror()
         updateNotification(scriptRunningNow)
     }
 
@@ -185,7 +187,19 @@ class ConsoleService : Service() {
         recorder.stop()?.let { saved ->
             emit("■ " + getString(R.string.recording_saved, saved))
         }
+        updateMirror()
         updateNotification(scriptRunningNow)
+    }
+
+    /**
+     * The screen mirror works only while something needs it: a running script, a video (which takes
+     * every frame as it comes) or screenshots. The rest of the time Android does not draw the screen
+     * a second time for it, which saves battery.
+     */
+    private fun updateMirror() {
+        val c = capturer ?: return
+        c.setStreaming(recorder.recording)
+        c.setMirroring(scriptRunningNow || recording)
     }
 
     private fun updateNotification(scriptRunning: Boolean) {
@@ -214,10 +228,17 @@ class ConsoleService : Service() {
                 ui?.setBubbleAside(aside)
             }
 
+            override fun afterSettle(then: () -> Unit) {
+                val u = ui
+                if (u == null) then() else u.afterSettle(then)
+            }
+
             override val touchLocked: Boolean get() = ui?.touchLocked ?: false
 
-            override fun setLockAside(aside: Boolean) {
-                ui?.setLockAside(aside)
+            override fun openLock(): Boolean = ui?.openLock() ?: false
+
+            override fun lockTouchDone() {
+                ui?.lockTouchDone()
             }
 
             override fun lockCaught(x: Int, y: Int, since: Long): Boolean = ui?.lockCaught(x, y, since) ?: false
@@ -230,6 +251,9 @@ class ConsoleService : Service() {
         Log.i(TAG, "running a script of ${source.length} characters")
         screen.onScriptStarting()
         scriptRunningNow = true
+        updateMirror()
+        // A script that reads text gets the text reader loaded while it starts (it is slow to load).
+        if (READS_TEXT.containsMatchIn(source)) ocr.warmUp()
         updateNotification(true)
 
         val t = Thread(null, {
@@ -288,6 +312,7 @@ class ConsoleService : Service() {
         emit(message)
         ui?.onScriptEnded(message, error != null)
         scriptRunningNow = false
+        updateMirror()
         updateNotification(false)
         // A run's recording ends a moment after the script, to show how it left the screen.
         if (AppSettings.recordMode(this) == AppSettings.RECORD_RUNS && recording) {
@@ -377,6 +402,9 @@ class ConsoleService : Service() {
         /** Deeply recursive scripts need more room than a default thread stack. */
         private const val SCRIPT_STACK_BYTES = 16L * 1024 * 1024
         private const val SETTLE_MS = 250L
+
+        /** Script text that reads text from the screen (Region.readAsString / readAsNumber / read). */
+        private val READS_TEXT = Regex("""\b(readAsString|readAsNumber|readPlain)\b|\.read\s*\(""")
 
         /** True while the floating console is on screen. */
         @Volatile

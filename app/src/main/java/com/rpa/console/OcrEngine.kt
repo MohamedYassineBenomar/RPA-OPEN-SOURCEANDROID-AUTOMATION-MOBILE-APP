@@ -33,8 +33,13 @@ class OcrEngine {
         return r
     }
 
-    /** Loads the model ahead of time so the first read in a script is not slow. */
+    @Volatile
+    private var warmed = false
+
+    /** Loads the model ahead of time so the first read in a script is not slow. Once is enough. */
     fun warmUp() {
+        if (warmed) return
+        warmed = true
         Thread({
             try {
                 val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)

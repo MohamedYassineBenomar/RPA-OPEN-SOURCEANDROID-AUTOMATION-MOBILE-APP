@@ -28,6 +28,28 @@ class LanguageTest {
     }
 
     @Test
+    fun countingWithXEqualsXPlusConstant() {
+        // Local and global counters, fractions, large and negative steps, text, and ++x / x += c.
+        assertEquals("10|10|2.5|-3|100005|a12|b1|7|7|3", out(
+            """
+            var g = 0;
+            fun loop() { var k = 0; while (k < 10) { k = k + 1; g = g + 1; } print(k); print(g); }
+            loop();
+            var h = 0; h = h + 0.5; h = h + 2; print(h);
+            var n = 2; n = n + -5; print(n);
+            var big = 5; big = big + 100000; print(big);
+            var s = "a"; s = s + 1; s = s + 2; print(s);
+            fun t() { var u = "b"; u = u + 1; return u; } print(t());
+            var p = 5; ++p; p += 1; print(p);
+            fun q() { var v = 5; ++v; v += 1; return v; } print(q());
+            fun outer() { var w = 1; var add = () => { w = w + 1; }; add(); add(); return w; } print(outer());
+            """
+        ))
+        val e = failure("var z = null; z = z + 1;")
+        assertTrue(e.message!!, e.message!!.contains("Cannot add"))
+    }
+
+    @Test
     fun integerDivisionIdiomUsedByMinifiedScripts() {
         assertEquals("3|0|12", out("fun E(a,b){return(a-a%b)/b;} print(E(7,2)); print(E(1,5)); print(E(799*3,188));"))
     }

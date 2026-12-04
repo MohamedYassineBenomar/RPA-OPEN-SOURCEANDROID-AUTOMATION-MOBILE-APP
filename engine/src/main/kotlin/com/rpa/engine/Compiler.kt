@@ -138,6 +138,16 @@ internal class Compiler(
 
     private fun setVar(name: String, value: Expr): Expr? {
         val loc = find(name) ?: return null
+        // `x = x + 1` (how most loops count) gets a node of its own: it is run more than anything else.
+        if (value is Add && value.r is NumConst) {
+            val l = value.l
+            if (loc.kind == KIND_LOCAL && l is LocalGet && l.slot == loc.slot) {
+                return LocalAddConst(loc.slot, (value.r as NumConst).d, value)
+            }
+            if (loc.kind == KIND_GLOBAL && l is GlobalGet && l.slot == loc.slot) {
+                return GlobalAddConst(loc.slot, (value.r as NumConst).d, value).also { globalNodes.add(it) }
+            }
+        }
         return when (loc.kind) {
             KIND_LOCAL -> LocalSet(loc.slot, value)
             KIND_GLOBAL -> GlobalSet(loc.slot, value).also { globalNodes.add(it) }
