@@ -16,6 +16,7 @@ import android.text.Layout
 import android.text.TextWatcher
 import android.util.Log
 import android.util.TypedValue
+import android.view.Choreographer
 import android.view.ContextThemeWrapper
 import android.view.Display
 import android.view.Gravity
@@ -31,6 +32,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The two floating windows: the draggable `>_` icon, and the console it opens and closes
@@ -189,6 +193,17 @@ class FloatingUi(private val service: ConsoleService) {
     @Volatile private var caughtY = -1
     @Volatile private var caughtAt = 0L
 
+    // A script's touches pass the lock while it is out of the way (see [openLock]).
+    /** Script touches under way. */
+    private val scriptTouches = AtomicInteger(0)
+
+    /** True while the lock is out of the way and Android has stopped routing touches to it. */
+    @Volatile private var lockOpen = false
+
+    /** Main thread: script touches waiting for the lock to get out of the way. */
+    private val openWaiters = ArrayList<CountDownLatch>()
+    private var lockSettling = false
+
     /** True while the touch lock is on. Any thread. */
     val touchLocked: Boolean get() = lock != null
 
@@ -225,6 +240,9 @@ class FloatingUi(private val service: ConsoleService) {
         }
         lock = v
         lockAside = false
+        lockOpen = false
+        lockSettling = false
+        scriptTouches.set(0)
         caughtAt = 0L
         // Windows added later are on top: put the console (if open) and the icon back above the lock.
         val r = root
@@ -244,6 +262,11 @@ class FloatingUi(private val service: ConsoleService) {
     private fun unlockTouches() {
         val v = lock ?: return
         lock = null
+        lockOpen = false
+        lockAside = false
+        lockSettling = false
+        main.removeCallbacks(closeLock)
+        releaseOpenWaiters()
         try {
             wm.removeViewImmediate(v)
         } catch (e: RuntimeException) {
@@ -252,11 +275,98 @@ class FloatingUi(private val service: ConsoleService) {
         Log.i(TAG, "touches unlocked")
     }
 
-    /** Takes the lock off screen for the length of a script's touch, or puts it back. */
-    fun setLockAside(aside: Boolean) {
-        val v = lock ?: return
-        lockAside = aside
-        v.visibility = if (aside) View.INVISIBLE else View.VISIBLE
+    /**
+     * Lets a script's touch through the lock. Script thread; returns once the touch can pass, and
+     * true when it had to wait for that. Each call is paired with [lockTouchDone].
+     *
+     * The lock steps aside (hidden, so Android routes touches past it), which Android takes a few
+     * display frames to apply. While the script keeps touching, it stays aside: only the first touch
+     * of a quick series waits, and the lock returns [LOCK_RETURN_MS] after the last one.
+     */
+    fun openLock(): Boolean {
+        scriptTouches.incrementAndGet()
+        if (lockOpen) return false
+        val ready = CountDownLatch(1)
+        main.post { openLockNow(ready) }
+        ready.await(LOCK_OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        return true
+    }
+
+    /** The script's touch is over: the lock comes back soon, unless another touch follows. Any thread. */
+    fun lockTouchDone() {
+        if (scriptTouches.decrementAndGet() <= 0) {
+            main.removeCallbacks(closeLock)
+            main.postDelayed(closeLock, LOCK_RETURN_MS)
+        }
+    }
+
+    private fun openLockNow(ready: CountDownLatch) {
+        main.removeCallbacks(closeLock)
+        val v = lock
+        if (v == null || lockOpen) {
+            ready.countDown()
+            return
+        }
+        openWaiters.add(ready)
+        if (lockSettling) return
+        lockSettling = true
+        lockAside = true
+        v.visibility = View.INVISIBLE
+        afterSettle {
+            // A lock that went away meanwhile has already let its waiting touches go.
+            if (lock !== v) return@afterSettle
+            lockSettling = false
+            if (lockAside) lockOpen = true
+            releaseOpenWaiters()
+        }
+    }
+
+    private fun releaseOpenWaiters() {
+        for (w in openWaiters) w.countDown()
+        openWaiters.clear()
+    }
+
+    /** Puts the lock back once the script has stopped touching for a moment. Main thread. */
+    private val closeLock = Runnable {
+        // First mark it closed, then look for a touch that started meanwhile (it may have seen it open).
+        lockOpen = false
+        if (scriptTouches.get() > 0) {
+            if (lockAside && !lockSettling) lockOpen = true
+            return@Runnable
+        }
+        val v = lock ?: return@Runnable
+        lockAside = false
+        v.visibility = View.VISIBLE
+    }
+
+    /**
+     * Runs [then] once Android routes touches past a window that was just hidden or moved: that
+     * reaches the input system a couple of display frames later (sooner on a faster display).
+     * Main thread.
+     */
+    fun afterSettle(then: () -> Unit) {
+        val start = SystemClock.uptimeMillis()
+        val choreographer = Choreographer.getInstance()
+        choreographer.postFrameCallback(object : Choreographer.FrameCallback {
+            private var frames = 0
+            override fun doFrame(frameTimeNanos: Long) {
+                frames++
+                val waited = SystemClock.uptimeMillis() - start
+                if (waited < SETTLE_MAX_MS && (frames < SETTLE_FRAMES || waited < SETTLE_MIN_MS)) {
+                    choreographer.postFrameCallback(this)
+                } else {
+                    then()
+                }
+            }
+        })
+    }
+
+    /** Makes the screen draw a new frame (the screen mirror needs one when it resumes). Main thread. */
+    fun nudgeScreen() {
+        if (!bubbleAdded || bubbleAside) return
+        // A tiny change of the icon makes Android draw the screen again; it is put back a frame later.
+        bubble.alpha = 0.99f
+        bubble.postOnAnimation { bubble.postOnAnimation { bubble.alpha = 1f } }
     }
 
     /** True when the lock caught a touch-down near ([x], [y]) since [since]: a script touch it should not have. */
@@ -1470,6 +1580,15 @@ class FloatingUi(private val service: ConsoleService) {
         const val KEY_BUBBLE_Y = "bubble_y"
         const val LONG_PRESS_MS = 650L
         const val QUICK_RUN_MS = 2500L
+
+        /** The touch lock comes back this long after a script's last touch (a quick series passes at once). */
+        const val LOCK_RETURN_MS = 400L
+        const val LOCK_OPEN_TIMEOUT_MS = 500L
+
+        /** Display frames (and at least / at most this long) for a hidden window to stop catching touches. */
+        const val SETTLE_FRAMES = 3
+        const val SETTLE_MIN_MS = 20L
+        const val SETTLE_MAX_MS = 150L
         const val MAX_LOG = 60_000
         const val MAX_PENDING = 200_000
     }

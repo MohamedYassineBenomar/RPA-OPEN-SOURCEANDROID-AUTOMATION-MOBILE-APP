@@ -187,6 +187,35 @@ internal class UpSet(@JvmField val depth: Int, @JvmField val slot: Int, @JvmFiel
     }
 }
 
+/**
+ * `x = x + c` on a local variable, with a number `c`: the same as `LocalSet(slot, Add(LocalGet(slot), c))`
+ * in one step. [general] (that Add) handles anything that is not a number, such as text.
+ */
+internal class LocalAddConst(@JvmField val slot: Int, private val d: Double, private val general: Expr) : Expr() {
+    override fun eval(f: Frame): Any? {
+        val v = f[slot]
+        val r = if (v is Double) Nums.box(v + d) else general.eval(f)
+        f[slot] = r
+        return r
+    }
+}
+
+/** `x = x + c` on a global variable; see [LocalAddConst]. */
+internal class GlobalAddConst(@JvmField val slot: Int, private val d: Double, private val general: Expr) : Expr(), NeedsGlobals {
+    @JvmField var g: Frame = EMPTY_ARGS
+    override fun bind(g: Frame) {
+        this.g = g
+    }
+
+    override fun eval(f: Frame): Any? {
+        val g = g
+        val v = g[slot]
+        val r = if (v is Double) Nums.box(v + d) else general.eval(f)
+        g[slot] = r
+        return r
+    }
+}
+
 /** `x++` / `x--` on a variable: yields the old value. */
 internal class PostIncVar(private val get: Expr, private val makeSet: (Expr) -> Expr, private val delta: Double) : Expr() {
     private val holder = Holder()

@@ -18,16 +18,23 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Keeps the most recent screen frame in memory and answers pixel queries from it.
+ * Mirrors the screen and answers pixel queries from the newest frame.
  *
- * The screen is mirrored into an [ImageReader]. A listener always swaps in the newest frame, so a
- * read never sees a stale image and never has to wait for one; pixels are read straight out of the
- * frame's buffer without copying it.
+ * The screen is mirrored into an [ImageReader]. Frames are taken from it only when something reads
+ * the screen: a read takes the newest frame Android has drawn, so it is never stale, and frames
+ * nobody looks at cost the app nothing (no wake-up, no copy). Only while a video is recorded is every
+ * frame taken as it comes, to be drawn into the video. Pixels are read straight out of the frame's
+ * buffer without copying it.
+ *
+ * While nothing needs the screen (no script running, nothing being recorded) the mirror is paused:
+ * Android then stops drawing the screen a second time for it, which saves battery.
  */
 class ScreenCapturer(
     private val context: Context,
     private val projection: MediaProjection,
     private val onEnded: () -> Unit,
+    /** Makes the screen draw a new frame (the mirror only gets frames when something changes). */
+    private val nudge: () -> Unit,
 ) {
     private val thread = HandlerThread("rpa-capture").apply { start() }
     private val handler = Handler(thread.looper)
@@ -39,6 +46,12 @@ class ScreenCapturer(
     private var latest: Image? = null
     private var released = false
     private var densityDpi = 0
+
+    /** True while Android draws the screen into the reader; false while the mirror is paused. */
+    private var mirroring = true
+
+    /** True while every frame is taken as it arrives (to record it); otherwise frames are taken when read. */
+    private var streaming = false
 
     @Volatile var width = 0
         private set
@@ -71,6 +84,8 @@ class ScreenCapturer(
             if (displayId == Display.DEFAULT_DISPLAY) resizeIfNeeded()
         }
     }
+
+    private val frameListener = ImageReader.OnImageAvailableListener { onFrame(it) }
 
     fun start() {
         // Android 14+ requires a callback to be registered before the virtual display is created.
@@ -105,7 +120,7 @@ class ScreenCapturer(
         } else {
             ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
         }
-        r.setOnImageAvailableListener({ onFrame(it) }, handler)
+        if (streaming) r.setOnImageAvailableListener(frameListener, handler)
         return r
     }
 
@@ -116,24 +131,43 @@ class ScreenCapturer(
         return p
     }
 
+    /** While streaming: a new frame has arrived. Runs on this mirror's thread. */
     private fun onFrame(r: ImageReader) {
+        val img: Image
+        synchronized(lock) {
+            if (released || r !== reader || !streaming) return
+            img = take(r) ?: return
+        }
+        record(img)
+    }
+
+    /** Swaps in the newest frame the reader holds, if there is one newer than [latest]. [lock] held. */
+    private fun take(r: ImageReader): Image? {
         val img = try {
             r.acquireLatestImage()
         } catch (e: RuntimeException) {
             Log.w(TAG, "could not acquire frame", e)
             null
-        } ?: return
-        synchronized(lock) {
-            if (released || r !== reader) {
-                img.close()
-                return
-            }
-            latest?.close()
-            latest = img
-            if (bufIsLatest) buf = null
-            lock.notifyAll()
+        } ?: return null
+        latest?.close()
+        latest = img
+        if (bufIsLatest) buf = null
+        lock.notifyAll()
+        return img
+    }
+
+    /** Before a read: the newest frame, unless frames are already taken as they come. [lock] held. */
+    private fun refresh() {
+        if (streaming || !mirroring) return
+        take(reader ?: return)
+    }
+
+    /** Drops frames left in the reader, so none from before a pause is read after it. [lock] held. */
+    private fun drain() {
+        try {
+            reader?.acquireLatestImage()?.close()
+        } catch (_: RuntimeException) {
         }
-        record(img)
     }
 
     /** Set while the screen is being recorded: every new frame is also handed to it. */
@@ -141,8 +175,8 @@ class ScreenCapturer(
     var recorder: ScreenRecorder? = null
     private var redrawPosted = false
 
-    /** Runs on this mirror's thread, which is also the only one that closes frames while running. */
-    private fun record(img: android.media.Image) {
+    /** Runs on this mirror's thread, which is also the only one that closes frames while streaming. */
+    private fun record(img: Image) {
         val rec = recorder ?: return
         if (!rec.recording) return
         rec.onFrame(img) { delay ->
@@ -151,11 +185,58 @@ class ScreenCapturer(
                 redrawPosted = true
                 handler.postDelayed({
                     redrawPosted = false
-                    val newest = synchronized(lock) { if (released) null else latest }
+                    val newest = synchronized(lock) { if (released || !streaming) null else latest }
                     if (newest != null) record(newest)
                 }, delay)
             }
         }
+    }
+
+    /**
+     * Takes every frame as it arrives ([on], while a video is recorded) or only when the screen is
+     * read (the default, which costs nothing between reads).
+     */
+    fun setStreaming(on: Boolean) {
+        synchronized(lock) {
+            if (released || streaming == on) return
+            streaming = on
+            reader?.setOnImageAvailableListener(if (on) frameListener else null, handler)
+            if (on) take(reader ?: return)
+        }
+    }
+
+    /**
+     * Pauses the mirror while nothing needs the screen, and resumes it. Resuming takes about one frame,
+     * and the first read waits for it.
+     */
+    fun setMirroring(on: Boolean) {
+        synchronized(lock) {
+            if (released || mirroring == on) return
+            mirroring = on
+            if (on) {
+                drain()
+                try {
+                    display?.surface = reader?.surface
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "could not resume the screen mirror", e)
+                }
+            } else {
+                try {
+                    display?.surface = null
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "could not pause the screen mirror", e)
+                }
+                latest?.close()
+                latest = null
+                buf = null
+                bufIsLatest = false
+                cacheValid = false
+                drain()
+            }
+            Log.i(TAG, if (on) "mirror resumed" else "mirror paused")
+        }
+        // Something on screen has to change for Android to draw a first frame into the mirror.
+        if (on) nudge()
     }
 
     /**
@@ -165,6 +246,7 @@ class ScreenCapturer(
     fun <T> withLatest(use: (Image) -> T): T? {
         synchronized(lock) {
             if (released) return null
+            refresh()
             val img = latest ?: return null
             return use(img)
         }
@@ -179,7 +261,7 @@ class ScreenCapturer(
             val r = newReader(size.x, size.y)
             try {
                 display?.resize(size.x, size.y, densityDpi)
-                display?.surface = r.surface
+                if (mirroring) display?.surface = r.surface
             } catch (e: RuntimeException) {
                 Log.w(TAG, "could not resize the screen mirror", e)
                 r.close()
@@ -200,20 +282,31 @@ class ScreenCapturer(
     private fun prepare(): Boolean {
         if (released) return false
         if (cacheEnabled && cacheValid) return true
+        refresh()
         if (buf != null && bufIsLatest && !cacheEnabled) return true
         var img = latest
         if (img == null) {
-            // Nothing has been drawn into the mirror yet (just started, or just rotated).
-            val deadline = System.currentTimeMillis() + FIRST_FRAME_TIMEOUT_MS
-            while (latest == null && !released) {
-                val left = deadline - System.currentTimeMillis()
+            // Nothing has been drawn into the mirror yet (just started, resumed or rotated).
+            if (!mirroring) return false
+            val start = System.currentTimeMillis()
+            val deadline = start + FIRST_FRAME_TIMEOUT_MS
+            var nudged = false
+            while (latest == null && !released && mirroring) {
+                val now = System.currentTimeMillis()
+                val left = deadline - now
                 if (left <= 0) return false
+                if (!nudged && now - start >= NUDGE_AFTER_MS) {
+                    nudged = true
+                    nudge()
+                }
                 try {
-                    lock.wait(left)
+                    // While streaming the frame listener wakes this up; otherwise look again shortly.
+                    lock.wait(if (streaming) left else Math.min(left, POLL_MS))
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return false
                 }
+                refresh()
             }
             img = latest ?: return false
         }
@@ -344,6 +437,12 @@ class ScreenCapturer(
     private companion object {
         const val TAG = "RpaCapture"
         const val FIRST_FRAME_TIMEOUT_MS = 1500L
+
+        /** While waiting for a first frame without the frame listener: how often to look. */
+        const val POLL_MS = 4L
+
+        /** A first frame that has not come after this long is asked for by changing the screen. */
+        const val NUDGE_AFTER_MS = 120L
         const val OPAQUE = 0xFF shl 24
     }
 }

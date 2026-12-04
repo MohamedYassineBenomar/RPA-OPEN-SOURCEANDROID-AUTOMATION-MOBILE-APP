@@ -68,6 +68,9 @@ class OverlayManager(private val context: Context) {
         private var view: TextView? = null
         private var removed = false
 
+        /** What the label shows now (main thread): an update that changes nothing is skipped. */
+        private var shown: OverlaySpec? = null
+
         override fun apply(spec: OverlaySpec) {
             pending = spec
             main.post { applyPending() }
@@ -77,14 +80,11 @@ class OverlayManager(private val context: Context) {
             val spec = pending ?: return
             pending = null
             if (removed) return
+            val old = shown
+            if (spec == old) return
             try {
                 var v = view
                 val touchable = spec.clickable && !spec.hidden
-                val lp = baseParams(
-                    if (spec.w < 0) WindowManager.LayoutParams.WRAP_CONTENT else spec.w,
-                    if (spec.h < 0) WindowManager.LayoutParams.WRAP_CONTENT else spec.h,
-                    spec.x, spec.y, touchable,
-                )
                 val fresh = v == null
                 if (v == null) {
                     v = TextView(context)
@@ -95,20 +95,33 @@ class OverlayManager(private val context: Context) {
                     v.setOnClickListener { clicked.set(true) }
                     view = v
                 }
+                // Only what changed is set: a label updated in a loop then costs next to nothing.
                 v.isClickable = touchable
-                v.text = if (spec.text.indexOf('<') >= 0 && spec.text.indexOf('>') > 0) {
-                    Html.fromHtml(spec.text, Html.FROM_HTML_MODE_COMPACT)
-                } else spec.text
-                v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, spec.textSizeDp)
-                v.setTextColor(spec.textColor)
-                v.setBackgroundColor(spec.backgroundColor)
-                v.visibility = if (spec.hidden) View.INVISIBLE else View.VISIBLE
-                if (fresh) {
-                    wm.addView(v, lp)
-                    views.add(v)
-                } else {
-                    wm.updateViewLayout(v, lp)
+                if (old == null || spec.text != old.text) {
+                    v.text = if (spec.text.indexOf('<') >= 0 && spec.text.indexOf('>') > 0) {
+                        Html.fromHtml(spec.text, Html.FROM_HTML_MODE_COMPACT)
+                    } else spec.text
                 }
+                if (old == null || spec.textSizeDp != old.textSizeDp) v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, spec.textSizeDp)
+                if (old == null || spec.textColor != old.textColor) v.setTextColor(spec.textColor)
+                if (old == null || spec.backgroundColor != old.backgroundColor) v.setBackgroundColor(spec.backgroundColor)
+                v.visibility = if (spec.hidden) View.INVISIBLE else View.VISIBLE
+                val placed = old != null && old.x == spec.x && old.y == spec.y && old.w == spec.w && old.h == spec.h &&
+                    (old.clickable && !old.hidden) == touchable
+                if (fresh || !placed) {
+                    val lp = baseParams(
+                        if (spec.w < 0) WindowManager.LayoutParams.WRAP_CONTENT else spec.w,
+                        if (spec.h < 0) WindowManager.LayoutParams.WRAP_CONTENT else spec.h,
+                        spec.x, spec.y, touchable,
+                    )
+                    if (fresh) {
+                        wm.addView(v, lp)
+                        views.add(v)
+                    } else {
+                        wm.updateViewLayout(v, lp)
+                    }
+                }
+                shown = spec
             } catch (e: RuntimeException) {
                 Log.w(TAG, "could not show on-screen text", e)
             }

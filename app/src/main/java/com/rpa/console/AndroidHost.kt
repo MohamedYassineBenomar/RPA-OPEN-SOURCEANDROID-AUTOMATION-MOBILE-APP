@@ -87,25 +87,31 @@ class AndroidHost(
     private fun send(path: Path, durationMs: Long, x: Int, y: Int) {
         val service = touch()
         val underIcon = icon.covers(x, y)
-        // The touch lock catches every touch, the script's too: it steps aside for this one.
+        // The touch lock catches every touch, the script's too: it steps aside for the script's touches.
         val locked = icon.touchLocked
+        var lockOpened = false
         val delivered = try {
-            if (underIcon || locked) {
-                // Take the icon (when the touch lands on it) and the lock off screen for the touch.
+            // Only when something had to step aside just now may Android not have applied it in time.
+            var stepped = false
+            if (locked) {
+                lockOpened = true
+                stepped = icon.openLock()
+            }
+            if (underIcon) {
+                // Take the icon off screen for the touch, so it lands on what is underneath.
                 val hidden = CountDownLatch(1)
                 main.post {
-                    if (underIcon) icon.setAside(true)
-                    if (locked) icon.setLockAside(true)
-                    hidden.countDown()
+                    icon.setAside(true)
+                    icon.afterSettle { hidden.countDown() }
                 }
                 hidden.await(1, TimeUnit.SECONDS)
-                Thread.sleep(ICON_ASIDE_SETTLE_MS)
+                stepped = true
             }
             val sentAt = SystemClock.uptimeMillis()
             var ok = service.perform(path, durationMs)
-            if (locked && caughtByLock(x, y, sentAt)) {
+            if (locked && stepped && caughtByLock(x, y, sentAt)) {
                 // Android had not moved the lock aside in time and it caught the touch: send it again.
-                Thread.sleep(ICON_ASIDE_SETTLE_MS)
+                Thread.sleep(RESEND_PAUSE_MS)
                 ok = service.perform(path, durationMs)
             }
             ok
@@ -114,12 +120,8 @@ class AndroidHost(
         } catch (e: RuntimeException) {
             throw ScriptError("The touch could not be sent: ${e.message ?: e.javaClass.simpleName}")
         } finally {
-            if (underIcon || locked) {
-                main.post {
-                    if (underIcon) icon.setAside(false)
-                    if (locked) icon.setLockAside(false)
-                }
-            }
+            if (underIcon) main.post { icon.setAside(false) }
+            if (lockOpened) icon.lockTouchDone()
         }
         if (!delivered && !warnedCancelled) {
             warnedCancelled = true
@@ -245,8 +247,8 @@ class AndroidHost(
     private companion object {
         const val TAG = "RpaHost"
 
-        /** Time for the window manager to stop routing touches to the icon once it is hidden. */
-        const val ICON_ASIDE_SETTLE_MS = 70L
+        /** Before a touch the lock caught is sent again: time for Android to finish moving it aside. */
+        const val RESEND_PAUSE_MS = 40L
     }
 }
 
@@ -258,11 +260,20 @@ interface FloatingIcon {
     /** Hides or restores the icon. Called on the main thread. */
     fun setAside(aside: Boolean)
 
+    /** Runs [then] once Android routes touches past a window just hidden. Main thread. */
+    fun afterSettle(then: () -> Unit)
+
     /** True while the touch lock is on, so a script's touch must take it aside. Any thread. */
     val touchLocked: Boolean
 
-    /** Takes the touch lock off screen for a script's touch, or puts it back. Main thread. */
-    fun setLockAside(aside: Boolean)
+    /**
+     * Gets the touch lock out of the way of a script's touch; returns true when it had to wait for
+     * that (it was not already out of the way). Script thread; always paired with [lockTouchDone].
+     */
+    fun openLock(): Boolean
+
+    /** The script's touch is over; the lock comes back shortly unless another one follows. */
+    fun lockTouchDone()
 
     /** True when the touch lock caught a touch starting at ([x], [y]) since [since] (uptime ms). */
     fun lockCaught(x: Int, y: Int, since: Long): Boolean
