@@ -203,6 +203,47 @@ class ScriptLibraryTest {
         assertFalse(lib.setLink(s.ref, 7, "content://x/c", "c.txt"))
     }
 
+    @Test
+    fun listsSortNewestOrOldestFirst() {
+        fun version(n: Int, saved: Long) = ScriptLibrary.Version(n, saved, "", 10)
+        fun script(name: String, created: Long, vararg saved: Long) = ScriptLibrary.Script(
+            "p", name.lowercase(), name, created, 0,
+            saved.mapIndexed { i, t -> version(i + 1, t) }.sortedByDescending { it.number },
+        )
+        // "Old" was made first but saved again last; "Empty" never got a version (cannot happen on
+        // disk, but its creation time counts); "b" and "A" were saved at the same moment.
+        val old = script("Old", 100, 100, 900)
+        val mid = script("Mid", 300, 500)
+        val empty = script("Empty", 400)
+        val b = script("b", 200, 600)
+        val a = script("A", 200, 600)
+        val scripts = listOf(mid, b, old, empty, a)
+        assertEquals(listOf("Old", "A", "b", "Mid", "Empty"), ScriptLibrary.scriptsByDate(scripts, true).map { it.name })
+        assertEquals(listOf("Empty", "Mid", "A", "b", "Old"), ScriptLibrary.scriptsByDate(scripts, false).map { it.name })
+
+        val p1 = ScriptLibrary.Project("p1", "First", 50, listOf(mid))
+        val p2 = ScriptLibrary.Project("p2", "Second", 60, listOf(old, b))
+        val p3 = ScriptLibrary.Project("p3", "New and empty", 700, emptyList())
+        val projects = listOf(p1, p2, p3)
+        assertEquals(listOf("Second", "New and empty", "First"), ScriptLibrary.byDate(projects, true).map { it.name })
+        assertEquals(listOf("First", "New and empty", "Second"), ScriptLibrary.byDate(projects, false).map { it.name })
+
+        assertEquals(listOf(2, 1), ScriptLibrary.versionsByDate(old.versions, true).map { it.number })
+        assertEquals(listOf(1, 2), ScriptLibrary.versionsByDate(old.versions, false).map { it.number })
+
+        // Real files: the script saved last comes first.
+        val lib = lib()
+        val p = lib.createProject("Mine")
+        val first = lib.createScript(p, "Zed", "print(1);")
+        Thread.sleep(5)
+        lib.createScript(p, "Alpha", "print(2);")
+        Thread.sleep(5)
+        lib.saveVersion(first.ref, "print(3);")
+        val names = ScriptLibrary.scriptsByDate(lib.project(p.id)!!.scripts, true).map { it.name }
+        assertEquals(listOf("Zed", "Alpha"), names)
+        assertEquals(listOf("Alpha", "Zed"), lib.project(p.id)!!.scripts.map { it.name })
+    }
+
     private fun ScriptLibrary.createScript(p: ScriptLibrary.Project, name: String, code: String) =
         createScript(p.id, name, code)
 

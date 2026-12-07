@@ -41,6 +41,16 @@ object AppSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_TOUCH_LOCK, on).apply()
     }
 
+    // The order of projects, scripts and versions in the console's projects list.
+    private const val KEY_NEWEST_FIRST = "picker_newest_first"
+
+    fun newestFirst(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_NEWEST_FIRST, true)
+
+    fun setNewestFirst(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_NEWEST_FIRST, on).apply()
+    }
+
     // What a recording makes: a video, or screenshots at a chosen interval.
     const val FORMAT_VIDEO = 0
     const val FORMAT_SHOTS = 1

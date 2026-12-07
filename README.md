@@ -115,6 +115,9 @@ computer) and link it to a version:
 - **Recently run** scripts are at the top; tap **▶ Run** on any script or version to load it and
   run it at once.
 - Tap a project, then a script, to see its versions; tap a version to open it in the editor.
+- Projects, scripts and versions are listed newest first (the most recently saved at the top).
+  The small **↓ Newest** button at the top right of the list turns the order around to **↑ Oldest**
+  first, and back; the console remembers your choice.
 - Change the script in the editor and tap **Save** to add a new version. A script that is not in
   a project yet: tap **Save**, pick a project, type a name and tap **Save here**.
 - In a script's versions, **New version from a .txt file** adds a version from a text file (and in
