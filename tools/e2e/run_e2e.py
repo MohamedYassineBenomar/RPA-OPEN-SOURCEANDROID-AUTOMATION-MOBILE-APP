@@ -445,6 +445,10 @@ class Picker:
     def version_run(self, i):
         return self.run_x, self.item(self.px(44) + 1, i)
 
+    def sort_button(self):
+        """The small newest / oldest button at the right end of a project's or script's header."""
+        return self.run_x, self.top + self.px(44) // 2
+
     def after_versions(self, n):
         """The 48 dp row that follows [n] version rows ("New version from a .txt file")."""
         return self.open_x, self.top + self.px(44) + 1 + n * (self.px(52) + 1) + self.px(48) // 2
@@ -769,11 +773,18 @@ def main():
             back = wait_for(find_console, 8)
             check("the console comes back when the file picker closes", back is not None, str(overlay_windows()))
             time.sleep(1)
+            # The small sort button turns the list around: v2, v1 becomes v1, v2.
+            picker_tap(desc_re=r"^Sorted newest first", fallback=picker.sort_button())
+            flipped = node(ui_dump(), desc_re=r"^Sorted oldest first")
+            log("sort button after the tap: " + ("oldest first" if flipped else "not in the tree"))
+            screenshot("10b-oldest-first")
             wait_for(touch_service_bound, 15)
             time.sleep(1)
             adb("logcat", "-c")
-            picker_tap(desc_re=r"^Run v1$", fallback=picker.version_run(1))  # newest first: v2, v1
+            # By position on purpose: the first row must now be the oldest version.
+            tap(*picker.version_run(0))
             out = wait_log("LIB-ONE", 25)
+            check("the sort button puts the oldest version first", "LIB-ONE" in out and "· v1" in out and "LIB-TWO" not in out, out[-300:])
             check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out and "LIB-TWO" not in out, out[-300:])
             time.sleep(4)
         close_console(bubble)

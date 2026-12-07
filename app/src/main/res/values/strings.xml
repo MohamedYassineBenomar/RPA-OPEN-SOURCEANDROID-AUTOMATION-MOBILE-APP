@@ -110,6 +110,10 @@
     <string name="recent">Recently run</string>
     <string name="all_projects">Projects</string>
     <string name="back_to_projects">‹ Projects</string>
+    <string name="sort_newest">↓ Newest</string>
+    <string name="sort_oldest">↑ Oldest</string>
+    <string name="sort_newest_desc">Sorted newest first. Tap to show oldest first.</string>
+    <string name="sort_oldest_desc">Sorted oldest first. Tap to show newest first.</string>
     <string name="new_project_name">New project name</string>
     <string name="new_script_name">Name, to save the editor here as a new script</string>
     <string name="save_here">Save here</string>

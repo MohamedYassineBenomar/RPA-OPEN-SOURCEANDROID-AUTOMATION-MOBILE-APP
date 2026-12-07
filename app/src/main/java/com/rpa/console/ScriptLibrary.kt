@@ -359,6 +359,26 @@ class ScriptLibrary(val root: File) {
             return s.ifEmpty { "Untitled" }
         }
 
+        /**
+         * Projects by when something in them last changed: newest first, or oldest first. Projects
+         * changed at the same moment keep their name order.
+         */
+        fun byDate(projects: List<Project>, newestFirst: Boolean): List<Project> =
+            projects.sortedWith(dateOrder(newestFirst, { it.updated }, { it.name }))
+
+        /** Scripts by when their newest version was saved: newest first, or oldest first. */
+        fun scriptsByDate(scripts: List<Script>, newestFirst: Boolean): List<Script> =
+            scripts.sortedWith(dateOrder(newestFirst, { it.updated }, { it.name }))
+
+        /** Versions newest first (as stored), or oldest first. */
+        fun versionsByDate(versions: List<Version>, newestFirst: Boolean): List<Version> =
+            if (newestFirst) versions.sortedByDescending { it.number } else versions.sortedBy { it.number }
+
+        private fun <T> dateOrder(newestFirst: Boolean, time: (T) -> Long, name: (T) -> String): Comparator<T> {
+            val oldestFirst = compareBy(time)
+            return (if (newestFirst) oldestFirst.reversed() else oldestFirst).thenBy(String.CASE_INSENSITIVE_ORDER, name)
+        }
+
         /** [name], or "name (2)", "name (3)", ... if a sibling already uses it. */
         fun unique(name: String, taken: Collection<String>): String {
             val used = taken.map { it.lowercase() }.toHashSet()

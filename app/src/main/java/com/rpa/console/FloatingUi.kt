@@ -93,6 +93,9 @@ class FloatingUi(private val service: ConsoleService) {
     // Where the projects picker is: all projects, one project's scripts, or one script's versions.
     private var pickProject: String? = null
     private var pickScript: String? = null
+
+    /** The projects list's order: newest first, or oldest first (the small button at its top). */
+    private var newestFirst = AppSettings.newestFirst(service)
     private var discardArmed: String? = null
     private var hiddenForPicker = false
     private var discardArmedAt = 0L
@@ -1164,12 +1167,12 @@ class FloatingUi(private val service: ConsoleService) {
                 }
             }
         }
-        sectionRow(service.getString(R.string.all_projects))
-        val projects = lib.projects()
+        sectionRow(service.getString(R.string.all_projects), sort = true)
+        val projects = ScriptLibrary.byDate(lib.projects(), newestFirst)
         if (projects.isEmpty()) noteRow(service.getString(R.string.console_projects_empty))
         for (p in projects) {
             val count = service.resources.getQuantityString(R.plurals.scripts, p.scripts.size, p.scripts.size)
-            itemRow(p.name, count, loaded?.ref?.projectId == p.id, null, null) {
+            itemRow(p.name, "$count · ${Library.ago(p.updated)}", loaded?.ref?.projectId == p.id, null, null) {
                 pickProject = p.id
                 pickScript = null
                 renderLibrary()
@@ -1187,15 +1190,15 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private fun renderScripts(p: ScriptLibrary.Project) {
-        headerRow(service.getString(R.string.back_to_projects), p.name) {
+        headerRow(service.getString(R.string.back_to_projects), p.name, sort = true) {
             pickProject = null
             renderLibrary()
         }
         if (p.scripts.isEmpty()) noteRow(service.getString(R.string.console_scripts_empty))
-        for (s in p.scripts) {
+        for (s in ScriptLibrary.scriptsByDate(p.scripts, newestFirst)) {
             val v = s.toPlay ?: continue
             val versions = service.resources.getQuantityString(R.plurals.versions, s.versions.size, s.versions.size)
-            itemRow(s.name, "runs v${v.number} · $versions", loaded?.ref == s.ref, "Run ${s.name}", { runVersion(s, v.number) }) {
+            itemRow(s.name, "runs v${v.number} · $versions · ${Library.ago(s.updated)}", loaded?.ref == s.ref, "Run ${s.name}", { runVersion(s, v.number) }) {
                 pickScript = s.id
                 renderLibrary()
             }
@@ -1207,11 +1210,11 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private fun renderVersions(p: ScriptLibrary.Project, s: ScriptLibrary.Script) {
-        headerRow("‹ ${p.name}", s.name) {
+        headerRow("‹ ${p.name}", s.name, sort = true) {
             pickScript = null
             renderLibrary()
         }
-        for (v in s.versions) {
+        for (v in ScriptLibrary.versionsByDate(s.versions, newestFirst)) {
             val inEditor = loaded == Library.Loaded(s.ref, v.number)
             val badges = listOfNotNull(
                 if (v.number == s.latest?.number) "newest" else null,
@@ -1255,12 +1258,43 @@ class FloatingUi(private val service: ConsoleService) {
         a.recycle()
     }
 
-    private fun sectionRow(text: String) {
-        libraryList.addView(pickerText(text.uppercase(), 11f, R.color.text_dim, bold = true).apply {
+    private fun sectionRow(text: String, sort: Boolean = false) {
+        val title = pickerText(text.uppercase(), 11f, R.color.text_dim, bold = true).apply {
             gravity = Gravity.BOTTOM or Gravity.START
             setPadding(dp(12), 0, dp(12), dp(5))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30))
+        }
+        if (!sort) {
+            libraryList.addView(title)
+            return
+        }
+        val row = LinearLayout(themed).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30))
+        }
+        title.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        row.addView(title)
+        row.addView(sortButton().apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            setPadding(dp(12), 0, dp(12), dp(5))
         })
+        libraryList.addView(row)
+    }
+
+    /** The small button that turns the list's order around: newest first, or oldest first. */
+    private fun sortButton() = pickerText(
+        service.getString(if (newestFirst) R.string.sort_newest else R.string.sort_oldest), 12f, R.color.blue, bold = true,
+    ).apply {
+        contentDescription = service.getString(if (newestFirst) R.string.sort_newest_desc else R.string.sort_oldest_desc)
+        gravity = Gravity.CENTER
+        setPadding(dp(12), 0, dp(12), 0)
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        selectable(this)
+        setOnClickListener {
+            newestFirst = !newestFirst
+            AppSettings.setNewestFirst(service, newestFirst)
+            renderLibrary()
+        }
     }
 
     private fun noteRow(text: String) {
@@ -1270,7 +1304,7 @@ class FloatingUi(private val service: ConsoleService) {
         })
     }
 
-    private fun headerRow(back: String, title: String, onBack: () -> Unit) {
+    private fun headerRow(back: String, title: String, sort: Boolean = false, onBack: () -> Unit) {
         val row = LinearLayout(themed).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1285,8 +1319,9 @@ class FloatingUi(private val service: ConsoleService) {
         })
         row.addView(pickerText(title, 14f, R.color.text, bold = true).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(0, 0, dp(12), 0)
+            setPadding(0, 0, dp(if (sort) 4 else 12), 0)
         })
+        if (sort) row.addView(sortButton())
         libraryList.addView(row)
         libraryList.addView(divider())
     }
