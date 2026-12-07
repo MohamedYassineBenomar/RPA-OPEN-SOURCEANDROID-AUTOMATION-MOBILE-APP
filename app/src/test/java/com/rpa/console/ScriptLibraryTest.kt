@@ -286,3 +286,20 @@ class ShotIntervalTest {
         org.junit.Assert.assertNull(AppSettings.parseInterval("NaN"))
     }
 }
+
+class ScreenshotNameTest {
+    @org.junit.Test
+    fun namesAreSafeFileNames() {
+        fun name(n: String?) = ScriptScreenshots.fileName(n, now = 0L)
+        org.junit.Assert.assertEquals("bingo win.png", name("bingo win"))
+        org.junit.Assert.assertEquals("card.jpg", name("card.jpg"))
+        org.junit.Assert.assertEquals("Card.PNG", name("Card.PNG"))
+        org.junit.Assert.assertEquals("a_b_c_.png", name("a/b:c?"))
+        org.junit.Assert.assertEquals("hidden.png", name("  ..hidden.  "))
+        org.junit.Assert.assertEquals(104, name("x".repeat(300)).length)
+        val auto = name(null)
+        org.junit.Assert.assertTrue(auto, Regex("""Screenshot \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.\d{3}\.png""").matches(auto))
+        org.junit.Assert.assertEquals(auto, name("  "))
+        org.junit.Assert.assertEquals(auto, name("..."))
+    }
+}

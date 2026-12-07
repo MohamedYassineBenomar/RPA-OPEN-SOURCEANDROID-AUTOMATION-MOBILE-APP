@@ -136,6 +136,11 @@ class FakeHost(
         override fun takeClick(): Boolean = (++clickCalls) in clickAt
     }
 
+    override fun saveScreenshot(x: Int, y: Int, w: Int, h: Int, name: String?): String {
+        trace.add("screenshot $x $y $w $h ${name ?: "-"}")
+        return "Pictures/${name ?: "auto"}.png"
+    }
+
     override fun highlight(x: Int, y: Int, w: Int, h: Int, argb: Int, strokeWidth: Int) {}
     override fun highlightOff() {}
     override fun clipboardGet(): String? = null

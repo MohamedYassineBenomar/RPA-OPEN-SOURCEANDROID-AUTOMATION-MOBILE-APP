@@ -190,6 +190,7 @@ class RegionValue(
                 return Api.parseNumber(text, args.arg(1))
             }
             "read" -> return Api.readMatches(rt, this, Api.tparam(args.arg(0)))
+            "screenshot" -> return Api.screenshot(rt, coord(x), coord(y), coord(w), coord(h), args.arg(0))
             "highlight" -> {
                 val color = if (args.arg(0) == null) 0xFFFF0000.toInt() else Colors.parse(args.arg(0))
                 val width = args.intOr(1, 3)
@@ -476,7 +477,7 @@ class StopwatchValue(start: Boolean) : HostObject {
 internal object Api {
     /** Macrorify features that need files or screens this console does not have. */
     val UNSUPPORTED: Set<String> = hashSetOf(
-        "Template", "TemplateBuilder", "FParam", "MParam", "Match", "Setting", "File", "ScreenCapture",
+        "Template", "TemplateBuilder", "FParam", "MParam", "Match", "Setting", "File",
         "Recorder", "TextView", "EditText", "Overlay", "DateTime", "TimeSpan", "MultiSwipeBuilder",
         "Var", "Dialog", "Http", "Json",
     )
@@ -684,6 +685,13 @@ internal object Api {
             if (d != null && !d.isNaN()) return Nums.box(d)
         }
         return default
+    }
+
+    /** Saves part of the screen as a picture named [name] (null or "" = by the time); returns where. */
+    fun screenshot(rt: Interp, x: Int, y: Int, w: Int, h: Int, name: Any?): String? {
+        if (w <= 0 || h <= 0) throw ScriptError("screenshot: the region is empty (${w}x$h)")
+        val n = if (name == null) null else Values.str(name).trim().ifEmpty { null }
+        return rt.host.saveScreenshot(x, y, w, h, n)
     }
 
     // ----- the table of global names --------------------------------------------------------------
@@ -948,6 +956,16 @@ internal object Api {
         m["Con"] = con
         m["console"] = con
         m["Console"] = con
+
+        // screenshot([name]): saves the whole screen as a picture; Region(...).screenshot([name]) a part.
+        fn(m, "screenshot") { rt, a -> screenshot(rt, 0, 0, rt.host.screenWidth(), rt.host.screenHeight(), a.arg(0)) }
+
+        // Macrorify's ScreenCapture: here the screen is only captured while a script reads it, so
+        // stop() has nothing to do. screenshot() is this console's own addition.
+        m["ScreenCapture"] = NativeClass("ScreenCapture", null)
+            .method("stop") { _, _ -> true }
+            .method("isRunning") { _, _ -> true }
+            .method("screenshot") { rt, a -> screenshot(rt, 0, 0, rt.host.screenWidth(), rt.host.screenHeight(), a.arg(0)) }
 
         m["Clipboard"] = NativeClass("Clipboard", null)
             .method("get") { rt, _ -> rt.host.clipboardGet() }

@@ -28,6 +28,44 @@ class LanguageTest {
     }
 
     @Test
+    fun screenshotsOfTheScreenOrARegion() {
+        val host = FakeHost(null)
+        val logs = runScript(
+            """
+            print(screenshot());
+            print(screenshot("bingo win"));
+            print(Region(10.4, 20.6, 300, 40).screenshot("card 1"));
+            ScreenCapture.screenshot("  ");
+            print(ScreenCapture.stop() && ScreenCapture.isRunning());
+            """,
+            host,
+        )
+        assertEquals(listOf("Pictures/auto.png", "Pictures/bingo win.png", "Pictures/card 1.png", "true"), logs)
+        assertEquals(
+            listOf(
+                "screenshot 0 0 ${Scene.W} ${Scene.H} -",
+                "screenshot 0 0 ${Scene.W} ${Scene.H} bingo win",
+                "screenshot 10 21 300 40 card 1",
+                "screenshot 0 0 ${Scene.W} ${Scene.H} -",
+            ),
+            host.trace.filter { it.startsWith("screenshot") },
+        )
+        assertTrue(failure("Region(5, 5, 0, 10).screenshot();").message!!.contains("empty"))
+        // A host that cannot save pictures says so.
+        val plain = object : ScriptHost by FakeHost(null) {
+            override fun saveScreenshot(x: Int, y: Int, w: Int, h: Int, name: String?): String? =
+                super.saveScreenshot(x, y, w, h, name)
+        }
+        try {
+            val rt = Interp(plain)
+            rt.run(rt.compile("screenshot();"))
+            fail("expected an error")
+        } catch (e: ScriptError) {
+            assertTrue(e.message, e.message!!.contains("cannot be saved"))
+        }
+    }
+
+    @Test
     fun countingWithXEqualsXPlusConstant() {
         // Local and global counters, fractions, large and negative steps, text, and ++x / x += c.
         assertEquals("10|10|2.5|-3|100005|a12|b1|7|7|3", out(

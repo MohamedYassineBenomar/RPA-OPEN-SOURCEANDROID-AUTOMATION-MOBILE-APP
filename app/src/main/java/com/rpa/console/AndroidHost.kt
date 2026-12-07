@@ -21,6 +21,7 @@ import com.rpa.engine.Overlay
 import com.rpa.engine.ScriptError
 import com.rpa.engine.ScriptHost
 import com.rpa.engine.StopSignal
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -41,6 +42,7 @@ class AndroidHost(
 ) : ScriptHost {
     private val main = Handler(Looper.getMainLooper())
     private var warnedCancelled = false
+    @Volatile private var warnedShot = false
     private var cacheOn = false
     private var cacheFilled = false
 
@@ -186,6 +188,55 @@ class AndroidHost(
             Log.w(TAG, "text recognition failed", e)
             null
         }
+    }
+
+    override fun saveScreenshot(x: Int, y: Int, w: Int, h: Int, name: String?): String? {
+        val sw = capturer.width
+        val sh = capturer.height
+        val left = x.coerceIn(0, sw)
+        val top = y.coerceIn(0, sh)
+        val rw = (x + w).coerceIn(0, sw) - left
+        val rh = (y + h).coerceIn(0, sh) - top
+        if (rw <= 0 || rh <= 0) throw ScriptError("screenshot: the region ($x, $y, $w, $h) is outside the screen")
+        try {
+            ScriptScreenshots.begin()
+        } catch (e: InterruptedException) {
+            throw StopSignal()
+        }
+        var handedOver = false
+        try {
+            // What the script sees: the live screen, or its Cache.screen() snapshot.
+            val pixels = IntArray(rw * rh)
+            if (!capturer.readRect(left, top, rw, rh, pixels)) {
+                shotFailed("the screen could not be read")
+                return null
+            }
+            val spot = Gallery.reserve(context, ScriptScreenshots.FOLDER, ScriptScreenshots.fileName(name))
+            ScriptScreenshots.save(context, spot, pixels, rw, rh) { problem -> shotFailed("${spot.name}: $problem") }
+            handedOver = true
+            return "Pictures/${ScriptScreenshots.FOLDER}/${spot.name}"
+        } catch (e: IOException) {
+            shotFailed(e.message ?: e.javaClass.simpleName)
+        } catch (e: OutOfMemoryError) {
+            shotFailed("not enough memory")
+        } catch (e: RuntimeException) {
+            if (e is ScriptError || e is StopSignal) throw e
+            shotFailed(e.message ?: e.javaClass.simpleName)
+        } finally {
+            if (!handedOver) ScriptScreenshots.cancel()
+        }
+        return null
+    }
+
+    /** Tells the log, once per run, that a screenshot was not saved (the script goes on). */
+    private fun shotFailed(why: String) {
+        Log.w(TAG, "screenshot not saved: $why")
+        if (warnedShot) return
+        warnedShot = true
+        logSink(
+            "Note: a screenshot was not saved ($why). On Android 8 and 9, allow storage access for RPA " +
+                "Console. Later failures are not reported."
+        )
     }
 
     override fun log(text: String) = logSink(text)

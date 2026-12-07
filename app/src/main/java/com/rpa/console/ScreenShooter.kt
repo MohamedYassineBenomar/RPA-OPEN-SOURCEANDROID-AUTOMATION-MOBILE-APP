@@ -1,16 +1,13 @@
 package com.rpa.console
 
-import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.Image
-import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
@@ -34,7 +31,6 @@ class ScreenShooter(
     private var intervalMs = AppSettings.DEFAULT_SHOT_MS
     private var nextAt = 0L
     private var folder = ""
-    private var legacyDir: File? = null
     private var copy: Bitmap? = null
     private var scratch: ByteBuffer? = null
     private var frameW = 0
@@ -57,7 +53,6 @@ class ScreenShooter(
             @Suppress("DEPRECATION")
             val dir = File(File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ScreenRecorder.FOLDER), folder)
             if (!dir.isDirectory && !dir.mkdirs()) return "cannot create $dir (storage permission?)"
-            legacyDir = dir
         }
         intervalMs = interval.coerceIn(AppSettings.MIN_SHOT_MS, AppSettings.MAX_SHOT_MS)
         count = 0
@@ -93,7 +88,6 @@ class ScreenShooter(
         handler = null
         copy = null
         scratch = null
-        legacyDir = null
         val n = count
         return if (n > 0) Pair(n, "Pictures/${ScreenRecorder.FOLDER}/$folder") else null
     }
@@ -162,33 +156,7 @@ class ScreenShooter(
     }
 
     private fun save(picture: Bitmap, name: String) {
-        val dir = legacyDir
-        if (dir != null) {
-            val file = File(dir, name)
-            file.outputStream().use { if (!picture.compress(Bitmap.CompressFormat.JPEG, QUALITY, it)) throw IllegalStateException("could not encode") }
-            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
-            return
-        }
-        val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/" + ScreenRecorder.FOLDER + "/" + folder)
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: throw IllegalStateException("the gallery refused a new picture")
-        try {
-            val out = resolver.openOutputStream(uri) ?: throw IllegalStateException("cannot write the picture")
-            out.use { if (!picture.compress(Bitmap.CompressFormat.JPEG, QUALITY, it)) throw IllegalStateException("could not encode") }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        } catch (e: Exception) {
-            try {
-                resolver.delete(uri, null, null)
-            } catch (_: RuntimeException) {
-            }
-            throw e
-        }
+        Gallery.save(context, picture, ScreenRecorder.FOLDER + "/" + folder, name, QUALITY)
     }
 
     companion object {

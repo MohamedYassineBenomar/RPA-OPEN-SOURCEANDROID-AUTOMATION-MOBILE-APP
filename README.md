@@ -225,6 +225,7 @@ Numbers are floating point (`7 / 2` is `3.5`); only `null` and `false` are falsy
 | Screen | `Color.get(point)`, `Color.getAll(points \| region)`, `color.red()/green()/blue()/alpha()`, `color.isSame(other)`, `Color("#RRGGBB")`, `Cache.screen()/screenRefresh()/screenOff()`, `Env.deviceW()/deviceH()` |
 | Touch | `click(point, repeat \| CParam)`, `CParam(repeat, hold, delay, waitNext, random)` and `CParam.hold(40).waitNext(50)`, `swipe(points, repeat \| SParam)`, `Touch.down/move/up` |
 | Text on screen | `OnScreenText(x, y, w, h)` with `setText`, `setTextSize`, `setTextColor`, `setBackgroundColor`, `clickable`, `show`, `hidden`, `off`, `getClickState`; `region.highlight(color)` |
+| Screenshots | `screenshot()` saves the whole screen, `screenshot("name")` with a name of your own, `Region(x, y, w, h).screenshot("name")` only that part. Pictures go to the gallery under **Pictures → RPA Console → Screenshots** (PNG, or JPEG when the name ends in `.jpg`); each call returns where it went, or `null` if it could not be saved. `ScreenCapture.stop()` / `isRunning()` from Macrorify are accepted (the screen is only captured while a script reads it, so there is nothing to stop) |
 | Reading text | `Region(x, y, w, h).readAsString(tparam)`, `readAsNumber(tparam, default)`, `read(tparam)`; `TParam.whitelist("0123456789")`, `.blacklist`, `.scale`, `.segMode` |
 | Values | `Point(x, y)` (`getX`, `getY`, `offset`), `Region` (`getX/Y/W/H`, `getMiddlePoint`), arrays (`push`, `pop`, `removeAt`, `size`, …), strings (`charAt`, `length`, `subString`, `indexOf`, `split`, `replace`, …), `Map()` |
 | Helpers | `wait(ms)`, `print(...)`, `Math.*`, `Num.parse`, `Str.format/join`, `Sys.toast/stop/currentTime/elapsedTime`, `Stopwatch`, `Clipboard` |
@@ -234,6 +235,10 @@ Scripts that use them get a clear error naming the missing feature.
 
 Coordinates are real screen pixels, as in Macrorify when the macro and the device have the same
 resolution.
+
+A screenshot is what the script sees at that moment (the `Cache.screen()` snapshot while it is on),
+floating icon and on-screen text included. The script only waits the few milliseconds it takes to
+copy the pixels; the picture is written in the background.
 
 ## Build from source
 
