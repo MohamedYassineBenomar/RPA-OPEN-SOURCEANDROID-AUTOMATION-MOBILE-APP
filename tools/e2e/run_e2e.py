@@ -81,6 +81,39 @@ def pixel(path, x, y):
     return Image.open(path).convert("RGB").getpixel((x, y))
 
 
+def picture_size(path):
+    """(width, height) of a picture file, or None."""
+    if not path:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            im.load()
+            return im.size
+    except Exception:
+        return None
+
+
+def pull_picture(where, name):
+    """Copies a picture a script saved ("Pictures/...") from the phone once it is fully written; its local path or None."""
+    if not where:
+        return None
+    local = os.path.join(OUT, name)
+
+    def get():
+        r = subprocess.run(["adb", "exec-out", "cat", "/sdcard/" + where.strip()], capture_output=True, timeout=60)
+        if not r.stdout.startswith(b"\x89PNG"):
+            return None
+        with open(local, "wb") as f:
+            f.write(r.stdout)
+        return local if picture_size(local) else None
+
+    got = wait_for(get, 20)
+    if not got:
+        log(f"picture {where} not found: " + sh("ls -la '/sdcard/Pictures/RPA Console/Screenshots/'")[-600:])
+    return got
+
+
 def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
 
@@ -483,6 +516,7 @@ MAIN_SCRIPT = (
     'print("SIZE:"+Env.deviceW()+"x"+Env.deviceH());'
     'var c=Color.get(Point(204,704));print("BG:"+c.red()+","+c.green()+","+c.blue());'
     'var a=Color.getAll([Point(204,704),Point(-5,3),Point(205,705)]);print("ALL:"+a.size+","+(a[1]==null)+","+a[2].green());'
+    'print("SHOT:"+screenshot("e2e full"));print("SHOTR:"+Region(180,680,520,170).screenshot("e2e region"));'
     'print("PRE:"+t.getClickState());click(Point(214,712),CParam(1,60,0,400));print("CLICK:"+t.getClickState());'
     'print("OCR:"+Region(180,680,520,170).readAsString());'
     'print("NUM:"+Region(180,680,520,170).readAsNumber(TParam.whitelist("0123456789"),-1));'
@@ -629,6 +663,20 @@ def main():
         check("text recognition reads the label", bool(ocr and "HELLO" in ocr.group(1).upper() and "42" in ocr.group(1)), ocr.group(1) if ocr else "none")
         check("readAsNumber with a digit whitelist", "NUM:42" in out)
         check("Cache.screen() reads work", "CACHE:128" in out)
+        shot = re.search(r"SHOT:(.+)", out)
+        region_shot = re.search(r"SHOTR:(.+)", out)
+        check("screenshot() says where the picture goes",
+              bool(shot and shot.group(1).strip().startswith("Pictures/RPA Console/Screenshots/e2e full")), shot.group(1) if shot else "none")
+        full = pull_picture(shot.group(1) if shot else None, "11-script-screenshot.png")
+        seen = re.search(r"SIZE:(\d+)x(\d+)", out)
+        full_size = picture_size(full)
+        check("screenshot() saves the whole screen as a picture in the gallery",
+              bool(full and seen and full_size == (int(seen.group(1)), int(seen.group(2)))), f"{full} {full_size}")
+        part = pull_picture(region_shot.group(1) if region_shot else None, "11-script-screenshot-region.png")
+        part_size = picture_size(part)
+        part_px = pixel(part, 24, 24) if part_size else None
+        check("Region.screenshot() saves just that region, with exact colours",
+              part_size == (520, 170) and part_px == (255, 128, 0), f"{part} {part_size} {part_px}")
         check("updating the on-screen text changes the screen", "BG2:0,192,0" in out)
         reads = re.search(r"READS:(\d+)", out)
         check("screen reads are paced like Macrorify by default", bool(reads and 400 <= int(reads.group(1)) <= 1500), reads.group(1) if reads else "none")

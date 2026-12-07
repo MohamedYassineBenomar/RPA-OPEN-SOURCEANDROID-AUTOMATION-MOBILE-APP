@@ -52,6 +52,14 @@ interface ScriptHost {
 
     fun clipboardGet(): String?
     fun clipboardSet(text: String)
+
+    /**
+     * Saves the rectangle [x], [y], [w], [h] of the screen as a picture, named [name] (null: named
+     * by the time). Returns where it goes, for the script to print, or null when it could not be
+     * saved. The script does not wait for the picture to be written.
+     */
+    fun saveScreenshot(x: Int, y: Int, w: Int, h: Int, name: String?): String? =
+        throw ScriptError("Screenshots cannot be saved here")
 }
 
 /** A piece of text drawn over the screen (the script's `OnScreenText`). */
