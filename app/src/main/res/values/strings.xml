@@ -196,6 +196,15 @@
     <string name="from_file">From .txt</string>
     <string name="console_new_version_from_file">＋ New version from a .txt file</string>
     <string name="console_new_script_from_file">＋ New script from a .txt file</string>
+    <string name="console_import_file">⤓ Import a script from a .txt file</string>
+    <string name="import_choose">Choose the project for %s</string>
+    <string name="import_where">Save “%s” in…</string>
+    <string name="import_cancel">✕ Cancel</string>
+    <string name="import_cancelled">Import cancelled</string>
+    <string name="import_no_console">The console closed, so %s was not imported. Start it and import again.</string>
+    <string name="import_create_and_save">Create &amp; save</string>
+    <string name="import_hint">Tap the project to save the script in, or name a new one. It opens in the editor right away, ready to run.</string>
+    <string name="import_not_opened">not opened, because the editor has changes that are not saved (tap the version to open it)</string>
     <string name="from_name">From %s</string>
     <string name="linked_to">linked to %s · read each time it runs</string>
     <string name="link_file">Link a .txt file</string>

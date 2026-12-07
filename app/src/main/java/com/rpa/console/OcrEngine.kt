@@ -41,6 +41,11 @@ class OcrEngine {
         if (warmed) return
         warmed = true
         Thread({
+            // It runs while a script starts: the script and the screen come first.
+            try {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            } catch (_: RuntimeException) {
+            }
             try {
                 val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
                 blank.eraseColor(0xFFFFFFFF.toInt())

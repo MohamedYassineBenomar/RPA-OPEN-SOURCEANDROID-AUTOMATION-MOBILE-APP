@@ -94,6 +94,9 @@ class FloatingUi(private val service: ConsoleService) {
     private var pickProject: String? = null
     private var pickScript: String? = null
 
+    /** A text file picked with "Import a .txt file", waiting for the user to choose its project. */
+    private var importing: Library.Picked? = null
+
     /** The projects list's order: newest first, or oldest first (the small button at its top). */
     private var newestFirst = AppSettings.newestFirst(service)
     private var discardArmed: String? = null
@@ -747,19 +750,72 @@ class FloatingUi(private val service: ConsoleService) {
         }
     }
 
-    /** The file picker closed: show the script it added to, and what happened ([result] null = cancelled). */
+    /**
+     * The file picker closed ([result] null = cancelled). What was imported opens in the editor at
+     * once; otherwise the console is back on the projects list, saying what happened.
+     */
     fun onFileImported(result: Library.Imported?) {
-        result?.ref?.let {
-            pickProject = it.projectId
-            pickScript = it.scriptId
-        }
         if (hiddenForPicker || !consoleShown) {
             hiddenForPicker = false
             showConsole() // may open on the log, after a failed run
         }
-        // Back where the user was: the projects list, now showing what was added.
+        if (result != null && result.ref != null && result.version > 0) {
+            openImported(result)
+            return
+        }
+        result?.ref?.let {
+            pickProject = it.projectId
+            pickScript = it.scriptId
+        }
+        // Back where the user was: the projects list.
         setTab(Tab.LIBRARY)
         if (result != null) tell(result.message, result.ref == null)
+    }
+
+    /** "Import a .txt file": the file is read; the projects list now asks which project it goes in. */
+    fun onFilePicked(picked: Library.Picked) {
+        importing = picked
+        if (hiddenForPicker || !consoleShown) {
+            hiddenForPicker = false
+            showConsole()
+        }
+        setTab(Tab.LIBRARY)
+        tell(service.getString(R.string.import_choose, picked.name), false)
+    }
+
+    /** Saves the picked file as a new script in [projectId] and opens it. */
+    private fun importInto(projectId: String) {
+        val picked = importing ?: return
+        importing = null
+        openImported(Library.importNewScript(service, Library.get(service), projectId, picked))
+    }
+
+    /**
+     * Opens what was just imported in the editor, ready to run. Unsaved changes in the editor are
+     * never thrown away: then the import is shown in its script's versions instead.
+     */
+    private fun openImported(result: Library.Imported) {
+        val ref = result.ref
+        if (ref == null || result.version <= 0) {
+            setTab(Tab.LIBRARY)
+            tell(result.message, true)
+            return
+        }
+        pickProject = ref.projectId
+        pickScript = ref.scriptId
+        val read = Library.codeFor(service, Library.get(service), ref, result.version)
+        if (read == null) {
+            setTab(Tab.LIBRARY)
+            tell(result.message, false)
+            return
+        }
+        if (hasUnsaved() && editor.text.toString() != read.text) {
+            setTab(Tab.LIBRARY)
+            tell(result.message + " · " + service.getString(R.string.import_not_opened), true)
+            return
+        }
+        loadVersion(Library.Loaded(ref, result.version), read.text)
+        tell(result.message, false)
     }
 
     /** Re-reads the loaded version's name and code, which the Projects screens may have changed. */
@@ -1095,10 +1151,7 @@ class FloatingUi(private val service: ConsoleService) {
      * tap of the same button, so a stray tap never throws work away.
      */
     private fun mayReplaceEditor(key: String, newCode: String): Boolean {
-        reloadLoaded()
-        // Text just removed with Clear can still be brought back with Undo, so it counts as unsaved.
-        val undoable = cleared?.let { it.isNotBlank() && it != loadedCode } ?: false
-        if ((!edited && !undoable) || editor.text.toString() == newCode) return true
+        if (!hasUnsaved() || editor.text.toString() == newCode) return true
         val now = SystemClock.uptimeMillis()
         if (discardArmed == key && now - discardArmedAt < 4000) {
             discardArmed = null
@@ -1108,6 +1161,14 @@ class FloatingUi(private val service: ConsoleService) {
         discardArmedAt = now
         tell(service.getString(R.string.unsaved_tap_again), true)
         return false
+    }
+
+    /** True when the editor holds changes that are not saved in a project. */
+    private fun hasUnsaved(): Boolean {
+        reloadLoaded()
+        // Text just removed with Clear can still be brought back with Undo, so it counts as unsaved.
+        val undoable = cleared?.let { it.isNotBlank() && it != loadedCode } ?: false
+        return edited || undoable
     }
 
     private fun openVersion(s: ScriptLibrary.Script, number: Int) {
@@ -1142,7 +1203,9 @@ class FloatingUi(private val service: ConsoleService) {
         if (project == null) pickProject = null
         val script = if (project != null) pickScript?.let { lib.script(ScriptLibrary.Ref(project.id, it)) } else null
         if (script == null) pickScript = null
+        val picked = importing
         when {
+            picked != null -> renderImportTarget(lib, picked)
             project != null && script != null -> renderVersions(project, script)
             project != null -> renderScripts(project)
             else -> renderProjects(lib)
@@ -1151,6 +1214,10 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private fun renderProjects(lib: ScriptLibrary) {
+        // Used most: first. The file is picked first, then the project it goes in.
+        actionRow(service.getString(R.string.console_import_file)) {
+            service.pickTextFile(Library.FILE_IMPORT, "", null, 0)
+        }
         val recent = Library.recent(service).mapNotNull { r ->
             val s = lib.script(r) ?: return@mapNotNull null
             val p = lib.project(r.projectId) ?: return@mapNotNull null
@@ -1194,6 +1261,9 @@ class FloatingUi(private val service: ConsoleService) {
             pickProject = null
             renderLibrary()
         }
+        actionRow(service.getString(R.string.console_new_script_from_file)) {
+            service.pickTextFile(Library.FILE_NEW_SCRIPT, p.id, null, 0)
+        }
         if (p.scripts.isEmpty()) noteRow(service.getString(R.string.console_scripts_empty))
         for (s in ScriptLibrary.scriptsByDate(p.scripts, newestFirst)) {
             val v = s.toPlay ?: continue
@@ -1203,9 +1273,6 @@ class FloatingUi(private val service: ConsoleService) {
                 renderLibrary()
             }
         }
-        actionRow(service.getString(R.string.console_new_script_from_file)) {
-            service.pickTextFile(Library.FILE_NEW_SCRIPT, p.id, null, 0)
-        }
         inputRow(service.getString(R.string.new_script_name), service.getString(R.string.save_here)) { name -> saveAsNewScript(p, name) }
     }
 
@@ -1213,6 +1280,9 @@ class FloatingUi(private val service: ConsoleService) {
         headerRow("‹ ${p.name}", s.name, sort = true) {
             pickScript = null
             renderLibrary()
+        }
+        actionRow(service.getString(R.string.console_new_version_from_file)) {
+            service.pickTextFile(Library.FILE_NEW_VERSION, p.id, s.id, 0)
         }
         for (v in ScriptLibrary.versionsByDate(s.versions, newestFirst)) {
             val inEditor = loaded == Library.Loaded(s.ref, v.number)
@@ -1228,15 +1298,37 @@ class FloatingUi(private val service: ConsoleService) {
             ).joinToString(" · ")
             itemRow(title, detail, inEditor, "Run v${v.number}", { runVersion(s, v.number) }) { openVersion(s, v.number) }
         }
-        actionRow(service.getString(R.string.console_new_version_from_file)) {
-            service.pickTextFile(Library.FILE_NEW_VERSION, p.id, s.id, 0)
-        }
         noteRow("Tap a version to open it in the editor. ▶ runs it. Save in the editor adds a new version.")
     }
 
+    /** "Import a .txt file", second step: which project the picked file goes in. */
+    private fun renderImportTarget(lib: ScriptLibrary, picked: Library.Picked) {
+        headerRow(service.getString(R.string.import_cancel), service.getString(R.string.import_where, picked.name)) {
+            importing = null
+            tell(service.getString(R.string.import_cancelled), false)
+            renderLibrary()
+        }
+        val projects = ScriptLibrary.byDate(lib.projects(), newestFirst)
+        for (p in projects) {
+            val count = service.resources.getQuantityString(R.plurals.scripts, p.scripts.size, p.scripts.size)
+            itemRow(p.name, "$count · ${Library.ago(p.updated)}", false, null, null) { importInto(p.id) }
+        }
+        inputRow(service.getString(R.string.new_project_name), service.getString(R.string.import_create_and_save)) { name ->
+            val id = try {
+                lib.createProject(name).id
+            } catch (e: Exception) {
+                tell("Could not create the project: ${e.message}", true)
+                return@inputRow
+            }
+            importInto(id)
+        }
+        noteRow(service.getString(R.string.import_hint))
+    }
+
     // Rows of the projects picker, built in code: they are few and change with every visit. Rows
-    // have fixed heights (section 30 dp, header 44 dp, item 52 dp, each item and header followed by
-    // a 1 px line), which keeps the list steady and lets the emulator test find rows by position.
+    // have fixed heights (section 30 dp, header 44 dp, item 52 dp, action 48 dp, each item, header
+    // and action followed by a 1 px line), which keeps the list steady and lets the emulator test
+    // find rows by position.
 
     private fun pickerText(text: CharSequence, sizeSp: Float, color: Int, bold: Boolean = false) = TextView(themed).apply {
         this.text = text

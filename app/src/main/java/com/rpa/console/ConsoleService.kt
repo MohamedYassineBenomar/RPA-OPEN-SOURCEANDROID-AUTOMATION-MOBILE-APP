@@ -426,6 +426,16 @@ class ConsoleService : Service() {
         }
 
         /** Brings the console back after its file picker closed; [result] is null when cancelled. */
+        /** A file picked with "Import a .txt file": the console asks for its project. */
+        fun filePicked(context: Context, picked: Library.Picked) {
+            val ui = instance?.ui
+            if (ui != null) {
+                ui.onFilePicked(picked)
+            } else {
+                Toast.makeText(context, context.getString(R.string.import_no_console, picked.name), Toast.LENGTH_LONG).show()
+            }
+        }
+
         fun fileImported(context: Context, result: Library.Imported?) {
             val service = instance
             if (service?.ui != null) {
