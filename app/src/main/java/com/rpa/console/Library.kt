@@ -179,14 +179,54 @@ object Library {
     const val FILE_NEW_VERSION = "new_version"
     const val FILE_LINK = "link"
 
+    /** Pick a file first, then choose the project to save it in as a new script (the console asks). */
+    const val FILE_IMPORT = "import"
+
     /** Android's file picker, for one text file. */
     fun pickTextFileIntent(): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType("*/*")
         .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/octet-stream", "application/javascript", "application/x-javascript"))
 
-    /** What [importFile] did: a message for the user, and the script it touched (null on failure). */
-    class Imported(val message: String, val ref: ScriptLibrary.Ref?)
+    /**
+     * What [importFile] did: a message for the user, the script it touched (null on failure) and the
+     * version it saved or linked (0 when none).
+     */
+    class Imported(val message: String, val ref: ScriptLibrary.Ref?, val version: Int = 0)
+
+    /** A text file the user picked, read into memory, not saved anywhere yet. [link] is "" when it can only be copied. */
+    class Picked(val name: String, val text: String, val link: String) {
+        val linked: Boolean get() = link.isNotEmpty()
+    }
+
+    /** Reads a picked file and keeps the right to read it later when the place allows. Throws when it cannot be read. */
+    fun readPicked(context: Context, uri: Uri): Picked {
+        val text = readText(context, uri)
+        val name = fileName(context, uri)
+        val linked = keepAccess(context, uri)
+        return Picked(name, text, if (linked) uri.toString() else "")
+    }
+
+    private fun howHint(context: Context, picked: Picked): String =
+        if (picked.linked) context.getString(R.string.file_linked_hint, picked.name) else context.getString(R.string.file_copied_hint, picked.name)
+
+    /** Saves [picked] as a new script (named after the file) in [projectId]. */
+    fun importNewScript(context: Context, lib: ScriptLibrary, projectId: String, picked: Picked): Imported {
+        val result = try {
+            newScript(context, lib, projectId, picked)
+        } catch (e: Exception) {
+            Imported(context.getString(R.string.save_failed, e.message ?: e.javaClass.simpleName), null)
+        }
+        releaseUnusedAccess(context, lib)
+        return result
+    }
+
+    private fun newScript(context: Context, lib: ScriptLibrary, projectId: String, picked: Picked): Imported {
+        val name = picked.name
+        val s = lib.createScript(projectId, name.substringBeforeLast('.').ifBlank { name }, picked.text,
+            context.getString(R.string.from_name, name), picked.link, name)
+        return Imported(context.getString(R.string.saved_as, "${s.name} v1") + " · " + howHint(context, picked), s.ref, 1)
+    }
 
     /**
      * Uses a picked text file as a new script in [projectId] ([FILE_NEW_SCRIPT]), as a new version of
@@ -197,28 +237,25 @@ object Library {
     fun importFile(
         context: Context, lib: ScriptLibrary, purpose: String, projectId: String, scriptId: String?, version: Int, uri: Uri,
     ): Imported {
-        val text = try {
-            readText(context, uri)
+        val picked = try {
+            readPicked(context, uri)
         } catch (e: Exception) {
             return Imported(context.getString(R.string.file_unreadable, e.message ?: e.javaClass.simpleName), null)
         }
-        val name = fileName(context, uri)
-        val linked = keepAccess(context, uri)
-        val link = if (linked) uri.toString() else ""
-        val how = if (linked) context.getString(R.string.file_linked_hint, name) else context.getString(R.string.file_copied_hint, name)
+        val text = picked.text
+        val name = picked.name
+        val linked = picked.linked
+        val link = picked.link
+        val how = howHint(context, picked)
         val result = try {
             when (purpose) {
-                FILE_NEW_SCRIPT -> {
-                    val s = lib.createScript(projectId, name.substringBeforeLast('.').ifBlank { name }, text,
-                        context.getString(R.string.from_name, name), link, name)
-                    Imported(context.getString(R.string.saved_as, "${s.name} v1") + " · " + how, s.ref)
-                }
+                FILE_NEW_SCRIPT -> newScript(context, lib, projectId, picked)
                 FILE_NEW_VERSION -> {
                     val ref = ScriptLibrary.Ref(projectId, scriptId ?: return Imported("No script chosen", null))
                     val r = lib.saveVersion(ref, text, context.getString(R.string.from_name, name), link, name)
                     if (!r.created && linked) lib.setLink(ref, r.number, link, name)
                     val what = if (r.created) context.getString(R.string.saved_as, "v${r.number}") else context.getString(R.string.no_changes, r.number)
-                    Imported("$what · $how", ref)
+                    Imported("$what · $how", ref, r.number)
                 }
                 else -> {
                     val ref = ScriptLibrary.Ref(projectId, scriptId ?: return Imported("No script chosen", null))
@@ -227,7 +264,7 @@ object Library {
                     } else {
                         lib.setLink(ref, version, link, name)
                         val changed = lib.refreshLinkedCopy(ref, version, text)
-                        Imported(context.getString(if (changed) R.string.linked_updated else R.string.linked_same, version, name), ref)
+                        Imported(context.getString(if (changed) R.string.linked_updated else R.string.linked_same, version, name), ref, version)
                     }
                 }
             }

@@ -81,6 +81,31 @@ def pixel(path, x, y):
     return Image.open(path).convert("RGB").getpixel((x, y))
 
 
+def choose_in_file_picker(name):
+    """In Android's file picker, taps the file [name] (opening the Downloads folder when it is not
+    shown at first). True when it was tapped."""
+    def find():
+        return node(ui_dump(), text_re="^" + re.escape(name) + "$")
+
+    found = wait_for(find, 6, every=1)
+    if not found:
+        roots = node(ui_dump(), desc_re=r"^Show roots$")
+        if roots:
+            tap(*roots[1])
+            time.sleep(1.5)
+        downloads = node(ui_dump(), text_re=r"^Downloads?$")
+        if downloads:
+            tap(*downloads[1])
+            time.sleep(2)
+        found = wait_for(find, 8, every=1)
+    if not found:
+        shown = [html.unescape(t) for t in re.findall(r'(?:text|content-desc)="([^"]+)"', ui_dump())]
+        log(f"file picker does not show {name}: {shown[:30]}")
+        return False
+    tap(*found[1])
+    return True
+
+
 def picture_size(path):
     """(width, height) of a picture file, or None."""
     if not path:
@@ -452,7 +477,8 @@ def bubble_ring(name):
 
 class Picker:
     """Where rows of the console's projects list are. The app gives them fixed heights: section
-    30 dp, header 44 dp, item 52 dp; headers and items are each followed by a 1 px line."""
+    30 dp, header 44 dp, item 52 dp, action ("from a .txt file") 48 dp; headers, items and actions
+    are each followed by a 1 px line. The import / from-file row is at the top of each page."""
 
     def __init__(self, con, console):
         d = density()
@@ -460,31 +486,48 @@ class Picker:
         self.top = con.box["scriptTitle"][3]
         self.run_x = console[2] - self.px(30)
         self.open_x = console[0] + self.px(70)
+        self.back_x = console[0] + self.px(36)
 
     def item(self, before_px, i):
         return self.top + before_px + i * (self.px(52) + 1) + self.px(52) // 2
 
     def root_project(self, i, recent=0):
-        """A project row on the first page; [recent] recently-run rows come before them."""
-        before = self.px(30) + (recent * (self.px(52) + 1) + self.px(30) if recent else 0)
+        """A project row on the first page, below the import row; [recent] recently-run rows come before them."""
+        before = self.px(48) + 1 + self.px(30) + (recent * (self.px(52) + 1) + self.px(30) if recent else 0)
         return self.open_x, self.item(before, i)
 
+    def below_header(self):
+        """Space taken by a page's header and its from-file row."""
+        return self.px(44) + 1 + self.px(48) + 1
+
     def script_run(self, i):
-        return self.run_x, self.item(self.px(44) + 1, i)
+        return self.run_x, self.item(self.below_header(), i)
 
     def script_open(self, i):
-        return self.open_x, self.item(self.px(44) + 1, i)
+        return self.open_x, self.item(self.below_header(), i)
 
     def version_run(self, i):
-        return self.run_x, self.item(self.px(44) + 1, i)
+        return self.run_x, self.item(self.below_header(), i)
+
+    def header_back(self):
+        """The "‹ back" end of a project's or script's header."""
+        return self.back_x, self.top + self.px(44) // 2
+
+    def import_row(self):
+        """"Import a script from a .txt file", at the very top of the first page."""
+        return self.open_x, self.top + self.px(48) // 2
+
+    def file_row(self):
+        """The from-file row right below a project's or script's header."""
+        return self.open_x, self.top + self.px(44) + 1 + self.px(48) // 2
+
+    def import_target(self, i):
+        """A project row on the "Save … in" page that follows picking a file to import."""
+        return self.open_x, self.item(self.px(44) + 1, i)
 
     def sort_button(self):
         """The small newest / oldest button at the right end of a project's or script's header."""
         return self.run_x, self.top + self.px(44) // 2
-
-    def after_versions(self, n):
-        """The 48 dp row that follows [n] version rows ("New version from a .txt file")."""
-        return self.open_x, self.top + self.px(44) + 1 + n * (self.px(52) + 1) + self.px(48) // 2
 
 
 def screen_texts():
@@ -813,7 +856,7 @@ def main():
 
             # The console can add a version from a text file: its row opens Android's file picker
             # (the console steps aside) and the console comes back when the picker closes.
-            picker_tap(text_re=r"New version from a \.txt file", fallback=picker.after_versions(2))
+            picker_tap(text_re=r"New version from a \.txt file", fallback=picker.file_row())
             opened = wait_for(lambda: "documentsui" in focus_info().lower(), 12)
             check("New version from a .txt file opens Android's file picker", opened, focus_info())
             check("the console steps aside while the file picker is open", find_console() is None)
@@ -834,6 +877,41 @@ def main():
             out = wait_log("LIB-ONE", 25)
             check("the sort button puts the oldest version first", "LIB-ONE" in out and "· v1" in out and "LIB-TWO" not in out, out[-300:])
             check("an older version runs from the version list", "LIB-ONE" in out and "· v1" in out and "LIB-TWO" not in out, out[-300:])
+            time.sleep(4)
+
+            # Import a .txt file from the top of the projects list: pick the file, choose the
+            # project, and the new script opens in the editor, ready to run.
+            local = os.path.join(OUT, "e2eimport.txt")
+            with open(local, "w") as f:
+                f.write('print("IMPORTED-"+(6*7));\n')
+            adb("push", local, "/sdcard/Download/e2eimport.txt")
+            sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/e2eimport.txt")
+            open_console(bubble)
+            time.sleep(1)
+            con.tap("btnLibrary")  # the console reopened on its log after the run
+            time.sleep(1.5)
+            picker_tap(text_re=r"^‹ My scripts$", fallback=picker.header_back())
+            picker_tap(text_re=r"^‹ Projects$", fallback=picker.header_back())
+            screenshot("12-projects-top")
+            picker_tap(text_re=r"Import a script from a \.txt file", fallback=picker.import_row())
+            opened = wait_for(lambda: "documentsui" in focus_info().lower(), 12)
+            check("Import a .txt file, at the top of the projects list, opens Android's file picker", opened, focus_info())
+            chosen = choose_in_file_picker("e2eimport.txt") if opened else False
+            check("the file can be chosen in the file picker", chosen)
+            back = wait_for(find_console, 10)
+            check("the console comes back after a file is chosen", back is not None, str(overlay_windows()))
+            time.sleep(1)
+            screenshot("12b-import-where")
+            wait_for(touch_service_bound, 15)
+            time.sleep(1)
+            picker_tap(text_re=r"^My scripts$", fallback=picker.import_target(0))
+            time.sleep(1.5)
+            screenshot("12c-imported")
+            adb("logcat", "-c")
+            press_run(con, bubble)
+            out = wait_log("IMPORTED-42", 25)
+            check("choosing the project saves the file there and opens it, ready to run",
+                  "IMPORTED-42" in out and "My scripts › e2eimport · v1" in out, out[-300:])
             time.sleep(4)
         close_console(bubble)
 

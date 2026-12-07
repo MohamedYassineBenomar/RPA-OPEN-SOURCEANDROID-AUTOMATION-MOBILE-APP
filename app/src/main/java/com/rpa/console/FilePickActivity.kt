@@ -28,6 +28,22 @@ class FilePickActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data
+        if (intent.getStringExtra(EXTRA_PURPOSE) == Library.FILE_IMPORT) {
+            // The console asks which project the file goes in.
+            if (resultCode == RESULT_OK && uri != null) {
+                try {
+                    ConsoleService.filePicked(this, Library.readPicked(this, uri))
+                } catch (e: Exception) {
+                    ConsoleService.fileImported(this, Library.Imported(getString(R.string.file_unreadable, e.message ?: e.javaClass.simpleName), null))
+                }
+            } else {
+                ConsoleService.fileImported(this, null)
+            }
+            finish()
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+            return
+        }
         val project = intent.getStringExtra(EXTRA_PROJECT)
         val result = if (resultCode == RESULT_OK && uri != null && project != null) {
             Library.importFile(

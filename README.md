@@ -112,7 +112,10 @@ computer) and link it to a version:
 
 **In the console**, without leaving your game — tap **Projects**:
 
-- **Recently run** scripts are at the top; tap **▶ Run** on any script or version to load it and
+- **⤓ Import a script from a .txt file** is at the very top. Pick the file, then tap the project to
+  save it in (or type a new project's name and tap **Create & save**). The new script opens in the
+  editor right away, ready to run. **✕ Cancel** stops the import.
+- **Recently run** scripts come next; tap **▶ Run** on any script or version to load it and
   run it at once.
 - Tap a project, then a script, to see its versions; tap a version to open it in the editor.
 - Projects, scripts and versions are listed newest first (the most recently saved at the top).
@@ -120,9 +123,11 @@ computer) and link it to a version:
   first, and back; the console remembers your choice.
 - Change the script in the editor and tap **Save** to add a new version. A script that is not in
   a project yet: tap **Save**, pick a project, type a name and tap **Save here**.
-- In a script's versions, **New version from a .txt file** adds a version from a text file (and in
-  a project, **New script from a .txt file** adds a script). The console steps aside for Android's
-  file picker and comes back showing the result; the file stays linked, as below.
+- At the top of a script's versions, **New version from a .txt file** adds a version from a text
+  file (and at the top of a project, **New script from a .txt file** adds a script there). The
+  console steps aside for Android's file picker and comes back with the new script or version open
+  in the editor; the file stays linked, as below. If the editor holds changes that are not saved,
+  they are kept and the import is shown in the list instead.
 - Loading another script never silently throws away unsaved changes: the first tap warns, a
   second tap replaces them.
 
