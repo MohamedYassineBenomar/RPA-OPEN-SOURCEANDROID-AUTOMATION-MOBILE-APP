@@ -163,6 +163,7 @@ class FloatingUi(private val service: ConsoleService) {
         bubble.setOnTouchListener(BubbleTouch())
         wm.addView(bubble, bubbleLp)
         bubbleAdded = true
+        AutoTouch.turnOn(service)
         touchLossLogged = noTouch() // the service logs a note about it at start
         TouchService.addListener(touchListener)
         styleBubble()
@@ -170,10 +171,12 @@ class FloatingUi(private val service: ConsoleService) {
 
     /** Touch control started or stopped working: the icon turns orange, or back, at once. */
     private fun onTouchChanged() {
+        // Switched off (e.g. by the phone): back on by itself where the app may do that.
+        val coming = !TouchService.isWorking && AutoTouch.turnOn(service)
         if (noTouch()) {
             if (!touchLossLogged) {
                 touchLossLogged = true
-                appendLog(service.getString(R.string.touch_lost_log))
+                appendLog(service.getString(if (coming) R.string.auto_touch_log else R.string.touch_lost_log))
             }
         } else if (TouchService.isWorking && touchLossLogged) {
             touchLossLogged = false
@@ -181,6 +184,22 @@ class FloatingUi(private val service: ConsoleService) {
         }
         styleBubble()
         refreshStatus()
+        if (runWhenTouchBack && TouchService.isWorking) {
+            runWhenTouchBack = false
+            main.removeCallbacks(runWithoutTouch)
+            onRun()
+        }
+    }
+
+    /** Run was pressed while Touch control was switching itself back on: run once it works. */
+    private var runWhenTouchBack = false
+
+    /** It did not come back in time: what Run does without Touch control (its settings page). */
+    private val runWithoutTouch = Runnable {
+        if (runWhenTouchBack) {
+            runWhenTouchBack = false
+            runChecked()
+        }
     }
 
     /** Scripts could not click: Touch control is off, or stopped (see [TouchService.showsAsStopped]). */
@@ -675,9 +694,14 @@ class FloatingUi(private val service: ConsoleService) {
         btnTab.setOnClickListener { setTab(if (tab == Tab.LOG) Tab.SCRIPT else Tab.LOG) }
         status.setOnClickListener {
             if (!running && noTouch()) {
-                // The warning on the status line: straight to the Touch control switch.
-                Permissions.ensure(service, needOverlay = false)
-                hideConsole()
+                if (AutoTouch.turnOn(service, byUser = true)) {
+                    // It switches itself back on: the icon and this line change once it works.
+                    appendLog(service.getString(R.string.auto_touch_log))
+                } else {
+                    // The warning on the status line: straight to the Touch control switch.
+                    Permissions.ensure(service, needOverlay = false)
+                    hideConsole()
+                }
             } else {
                 setTab(Tab.LOG)
             }
@@ -1014,6 +1038,18 @@ class FloatingUi(private val service: ConsoleService) {
     // ----- actions --------------------------------------------------------------------------------
 
     private fun onRun() {
+        if (running || runWhenTouchBack) return
+        if (!TouchService.isWorking && AutoTouch.turnOn(service, byUser = true)) {
+            // Touch control is switching itself back on: the script runs as soon as it works.
+            runWhenTouchBack = true
+            appendLog(service.getString(R.string.auto_touch_run_log))
+            main.postDelayed(runWithoutTouch, RUN_WAIT_MS)
+            return
+        }
+        runChecked()
+    }
+
+    private fun runChecked() {
         if (running) return
         // No script runs without Touch control: open its settings page instead (and make room for it).
         if (!Permissions.ensure(service, needOverlay = false)) {
@@ -1707,6 +1743,9 @@ class FloatingUi(private val service: ConsoleService) {
         const val KEY_BUBBLE_Y = "bubble_y"
         const val LONG_PRESS_MS = 650L
         const val QUICK_RUN_MS = 2500L
+
+        /** How long Run waits for Touch control to switch itself back on before opening its settings. */
+        const val RUN_WAIT_MS = 6000L
 
         /** The touch lock comes back this long after a script's last touch (a quick series passes at once). */
         const val LOCK_RETURN_MS = 400L

@@ -50,6 +50,34 @@ works again, so you know before pressing Run. The console's status line then say
 go straight to the switch. If it already shows as on, switch it off and on again. The main screen
 shows Touch control as **Not working** in that case.
 
+### Touch control that switches itself back on
+
+Some phones — Xiaomi, Redmi and POCO in particular — close apps completely when you swipe them
+away in Recent apps or when battery saver steps in, and Android then switches the app's Touch
+control **off**. Switching it on again means the settings page and its warning, every time.
+
+RPA Console can switch it back on **by itself**, within a second and with no settings page, once
+you give it one permission. No screen on the phone can give it; it is given **once, from a
+computer**:
+
+1. On the phone, open *Developer options* and switch on **USB debugging**. On Xiaomi, Redmi and
+   POCO also switch on **USB debugging (Security settings)**.
+2. Connect the phone to a computer with [platform-tools](https://developer.android.com/tools/releases/platform-tools)
+   and run (the main screen has a **Copy the command** button):
+
+   ```
+   adb shell pm grant com.rpa.console android.permission.WRITE_SECURE_SETTINGS
+   ```
+
+The permission stays until the app is uninstalled — updates keep it. From then on the main
+screen's Touch control card shows **Switch back on by itself: On / Off**. With it on, opening the
+app, starting the console, pressing Run or the phone switching Touch control off brings it back by
+itself; a Run pressed meanwhile starts the script as soon as Touch control works.
+
+On Xiaomi phones it also helps to **lock** RPA Console in Recent apps (hold its card, tap the lock)
+so that clearing recent apps does not close it, and to set *Battery saver* to *No restrictions*
+(App info → Battery saver).
+
 When you press **Start console**, Android asks to share your screen. Choose the **entire screen**.
 This is how scripts see pixel colours; nothing is recorded, stored or sent anywhere.
 
@@ -190,7 +218,8 @@ updates in a loop is redrawn only when it actually changes.
   Other permissions).
 - **The floating icon is orange** — Touch control is not working, so scripts could not click. Tap
   the icon, then the status line, and switch *RPA Console touch control* on (or off and on again if
-  it already shows as on). The icon turns back to normal at once.
+  it already shows as on). The icon turns back to normal at once. To stop doing that by hand, see
+  [Touch control that switches itself back on](#touch-control-that-switches-itself-back-on).
 - **The console closed by itself** — Android ended the screen sharing (for example when the phone
   was locked, on Android 15 and later, or when sharing was stopped from the status bar). Press
   Start console again. The recording indicator in the status bar is normal while the console runs.

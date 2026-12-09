@@ -51,6 +51,20 @@
     <string name="touch_not_working">Not working</string>
     <string name="touch_broken_hint">Android stopped Touch control although its switch is on (this can happen after an update, a force stop or a crash). Tap Open settings, switch it off, then on again.</string>
 
+    <string name="auto_touch_title">Switch back on by itself</string>
+    <string name="auto_touch_on_text">On: when the phone switches Touch control off (Xiaomi does it each time it closes the app), RPA Console switches it back on by itself in a second. No settings page, no warning to confirm.</string>
+    <string name="auto_touch_off_text">Off: Touch control stays the way you set it in the settings.</string>
+    <string name="auto_touch_setup_text">Phones like Xiaomi switch Touch control off each time they close the app (swiping it away in Recent apps, battery saver), so you have to switch it on again. To have it switch itself back on, give RPA Console one permission, once, from a computer:
+
+1. Developer options: switch on USB debugging (on Xiaomi also "USB debugging (Security settings)").
+2. Connect the phone and run:
+%1$s
+
+It stays given until you uninstall the app (updates keep it). Also on Xiaomi: in Recent apps, hold RPA Console and tap the lock, so it is not closed.</string>
+    <string name="auto_touch_copy">Copy the command</string>
+    <string name="auto_touch_copied">Command copied</string>
+    <string name="auto_touch_log">Touch control was switched off: switching it back on by itself…</string>
+    <string name="auto_touch_run_log">Touch control was off: switching it back on by itself. The script runs as soon as it works…</string>
     <string name="touch_service_label">RPA Console touch control</string>
     <string name="touch_service_description">Performs the taps and swipes requested by scripts you run in RPA Console. It does not read screen content and collects no data.</string>
     <string name="touch_service_summary">Lets your scripts tap and swipe</string>
