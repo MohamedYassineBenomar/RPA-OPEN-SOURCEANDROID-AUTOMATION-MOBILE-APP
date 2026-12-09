@@ -657,7 +657,10 @@ def wifi_debugging_on():
 
 
 def developer_options_ready():
-    return "Development" in sh("cmd package resolve-activity --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
+    """Settings opens Developer options themselves, not its stand-in that only says they are off: it
+    switches their screen on once it has seen them switched on."""
+    out = sh("cmd package resolve-activity --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
+    return "DevelopmentSettings" in out and "Disabled" not in out
 
 
 def wireless_setup():
