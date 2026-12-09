@@ -577,80 +577,114 @@ BAD_SCRIPT = 'var x=(1+;'
 TYPED_SCRIPT = 'print("typed "+6*7);'
 
 
-def setup_box():
-    """Frame of the app's one-time setup box (an overlay titled "RPA Console setup"), or None."""
-    for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
-        if "RPA Console setup" in block.split("\n", 1)[0]:
-            m = re.search(r"(?:\bframe|mFrame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
-            if m:
-                return tuple(map(int, m.groups()))
-    return None
+def device_time():
+    """The phone's clock in logcat's format, to read only the log lines written after it."""
+    return sh("date +%s").strip() + ".000"
+
+
+def logs_since(since, *tags):
+    return adb("logcat", "-d", "-v", "raw", "-T", since, "-s", *tags)
 
 
 def settings_tap(text_re, seconds=25):
-    """Taps a Settings item found by its text, scrolling the list to it and clear of the setup box."""
+    """Taps a Settings item found by its text, scrolling the list down to it."""
     end = time.time() + seconds
     while time.time() < end:
         n = node(ui_dump(), text_re=text_re)
         if n:
-            box = setup_box()
-            x, y = n[1]
-            if box and box[1] - 10 <= y <= box[3] + 10:
-                sh("input swipe 540 1300 540 1800 400")  # bring it down, out from under the box
-                time.sleep(1)
-                continue
-            tap(x, y)
+            tap(*n[1])
             return True
         sh("input swipe 540 1900 540 1000 400")
         time.sleep(1)
     return False
 
 
-def tls_port():
+def tls_port(since):
+    """The port wireless debugging listens on: from adbd's property, or its log, or the app's log."""
     p = sh("getprop service.adb.tls.port").strip()
-    return int(p) if p.isdigit() and int(p) > 0 else 0
+    if p.isdigit() and int(p) > 0:
+        return int(p)
+    found = re.findall(r"adb wifi started on port (\d+)", logs_since(since, "adbd:I"))
+    found += re.findall(r"_adb-tls-connect\._tcp on port (\d+)", logs_since(since, "RpaAdbPorts:I"))
+    return int(found[-1]) if found else 0
 
 
-def setup_logs():
-    return adb("logcat", "-d", "-v", "raw", "-s", "RpaSetup:V")
+def notification_reply(action_re, text):
+    """Types [text] into the setup notification's reply field, as a user does from the notification shade."""
+    sh("cmd statusbar expand-notifications")
+    time.sleep(2)
+    xml = ui_dump()
+    act = node(xml, text_re=action_re)
+    if not act:
+        # Collapsed: pull the notification open.
+        title = node(xml, text_re=r"one-time setup")
+        if title:
+            x, y = title[1]
+            sh(f"input swipe {x} {y} {x} {y + 500} 300")
+            time.sleep(1.5)
+            xml = ui_dump()
+            act = node(xml, text_re=action_re)
+    if not act:
+        texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)]
+        log(f"no {action_re} in the notification shade: {texts[:30]}")
+        sh("cmd statusbar collapse")
+        return False
+    tap(*act[1])
+    time.sleep(1.5)
+    sh(f"input text {text}")
+    time.sleep(0.5)
+    send = node(ui_dump(), desc_re=r"^send$")
+    if send:
+        tap(*send[1])
+    else:
+        sh("input keyevent 66")
+    time.sleep(1.5)
+    sh("cmd statusbar collapse")
+    return True
 
 
 def wireless_setup():
     """The one-time setup on the phone itself: RPA Console pairs with wireless debugging (Android 12+)
-    and gives itself the permission through it, as a user without a computer would."""
+    and gives itself the permission through it, as a user without a computer would: the pairing code
+    is typed in RPA Console's notification while Settings shows it."""
+    since = device_time()
     sh(f"pm revoke {PKG} {WRITE_SECURE}")
+    sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     sh("settings put global development_settings_enabled 1")
     sh("settings put global adb_wifi_enabled 0")
-    log("wifi: " + " | ".join(l.strip() for l in sh("dumpsys wifi | grep -iE '^Wi-Fi is|mNetworkInfo' | head -3").splitlines()))
+    # Settings shows Developer options once it has seen them switched on, as after the 7 taps.
+    sh("am start -W -a android.settings.SETTINGS")
+    time.sleep(2)
     btn = main_find("autoTouchSetupButton")
     if not check("the main screen offers the setup on this phone", btn is not None):
         return
     tap(*btn[1])
-    check("Set up on this phone opens Developer options", wait_for(lambda: "com.android.settings" in focus_info(), 10),
-          focus_info())
-    if not check("the setup box floats over Settings", wait_for(setup_box, 8) is not None, str(overlay_windows())):
-        return
-    time.sleep(1)
-    screenshot("14-setup-box")
+    check("Set up on this phone opens Developer options", wait_for(lambda: "Development" in focus_info(), 10), focus_info())
+    check("the setup notification asks for the pairing code",
+          wait_for(lambda: "channel=rpa_setup" in sh("dumpsys notification --noredact | grep rpa_setup"), 10),
+          logs_since(since, "RpaSetup:V")[-300:])
+    time.sleep(6)  # the notification pops up over the top of the screen for a few seconds
+    screenshot("14-setup-started")
 
     # What the Wireless debugging switch does; Android first asks whether to allow this network.
     sh("settings put global adb_wifi_enabled 1")
     for _ in range(8):
         time.sleep(1.5)
-        if tls_port():
+        if tls_port(since):
             break
         allow = node(ui_dump(), text_re=r"^allow$")
         if allow:
             log("allowing wireless debugging on this network")
             tap(*allow[1])
-    if not check("wireless debugging comes on", wait_for(tls_port, 15) > 0,
+    port = wait_for(lambda: tls_port(since), 15)
+    if not check("wireless debugging comes on", port > 0,
                  sh("settings get global adb_wifi_enabled").strip() + " | " + focus_info()):
         thumbnail(screenshot("15-no-wireless-debugging"), "no-wireless-debugging", width=300, force=True)
         return
-    log(f"wireless debugging on port {tls_port()}")
+    log(f"wireless debugging on port {port}")
 
     # Developer options → Wireless debugging → Pair device with pairing code.
-    if "com.android.settings" not in focus_info():
+    if "Development" not in focus_info():
         sh("am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
         time.sleep(2)
     if not check("Wireless debugging opens from Developer options", settings_tap(r"^wireless debugging$")):
@@ -674,25 +708,11 @@ def wireless_setup():
         return
     log(f"pairing code {code}, pairing port {pairing_port}")
 
-    # Type it in the setup box: tapping its code field gives the box the keyboard.
-    box = setup_box()
-    d = density()
-    field = None
-    for dy in (76, 70, 84):
-        tap(box[0] + (box[2] - box[0]) * 0.3, box[1] + dy * d)
-        time.sleep(1.5)
-        field = node(ui_dump(), rid="setupCode")
-        if field:
-            break
-    if not check("tapping the code field gives the setup box the keyboard", field is not None, focus_info()):
+    # Type it in the notification, with the pairing window still open behind the notification shade.
+    replied = device_time()
+    if not check("the code can be typed in the setup notification", notification_reply(r"^enter code$", code)):
+        thumbnail(screenshot("16-no-reply"), "no-reply", width=300, force=True)
         return
-    sh(f"input text {code}")
-    time.sleep(0.5)
-    pair = node(ui_dump(), rid="setupPair")
-    if not check("the setup box has a Pair button", pair is not None):
-        return
-    adb("logcat", "-c")
-    tap(*pair[1])
 
     # It pairs, connects and gives itself the permission. Where it cannot find a port by itself, it
     # asks for it: type the one the phone shows.
@@ -702,33 +722,26 @@ def wireless_setup():
         if "granted=true" in sh(f"dumpsys package {PKG} | grep -i WRITE_SECURE_SETTINGS"):
             granted = True
             break
-        logs = setup_logs()
-        for kind, value in (("pairing", pairing_port), ("debugging", tls_port())):
+        logs = logs_since(replied, "RpaSetup:V")
+        for kind, value in (("pairing", pairing_port), ("debugging", port)):
             if f"asks for the {kind} port" in logs and kind not in answered:
                 answered.add(kind)
                 log(f"the setup asks for the {kind} port: typing {value}")
-                time.sleep(1)
-                xml = ui_dump()
-                port_field = node(xml, rid="setupPort")
-                if port_field:
-                    tap(*port_field[1])
-                    sh(f"input text {value}")
-                    time.sleep(0.5)
-                    again = node(ui_dump(), rid="setupPair")
-                    if again:
-                        tap(*again[1])
+                notification_reply(r"^enter port$", value)
         if re.search(r"status: (That code|Could not|Android refused|The setup failed)", logs):
             break
         time.sleep(1)
-    status = [l for l in setup_logs().splitlines() if "status:" in l or "asks for" in l or "paired" in l or "permission" in l]
+    status = [l for l in logs_since(replied, "RpaSetup:V").splitlines() if l.strip()]
     screenshot("16-setup-done")
-    check("the setup on the phone gives RPA Console the permission through wireless debugging", granted,
-          " / ".join(status)[-600:])
-    if granted:
-        check("the setup switches wireless debugging off again",
-              wait_for(lambda: sh("settings get global adb_wifi_enabled").strip() == "0", 10),
-              sh("settings get global adb_wifi_enabled").strip())
-        check("the setup box says it is done", any("Done" in l for l in status), " / ".join(status)[-300:])
+    if not check("the setup on the phone gives RPA Console the permission through wireless debugging", granted,
+                 " / ".join(status)[-700:]):
+        thumbnail(screenshot("16-setup-failed"), "setup-failed", width=300, force=True)
+        return
+    check("the setup switches wireless debugging off again",
+          wait_for(lambda: sh("settings get global adb_wifi_enabled").strip() == "0", 10),
+          sh("settings get global adb_wifi_enabled").strip())
+    check("the setup notification says it is done",
+          wait_for(lambda: "Done" in logs_since(replied, "RpaSetup:V"), 5), " / ".join(status)[-300:])
 
 
 def main():
@@ -1272,7 +1285,12 @@ def main():
 
     # --- the same one-time setup without a computer: pairing with wireless debugging -----------------
     if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 31:
-        wireless_setup()
+        try:
+            wireless_setup()
+        finally:
+            sh("cmd statusbar collapse")
+            sh("settings put global adb_wifi_enabled 0")
+            sh("input keyevent KEYCODE_HOME")
     else:
         log("the setup on the phone needs Android 12; this is " + sh("getprop ro.build.version.release").strip())
 

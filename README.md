@@ -67,15 +67,18 @@ itself, no computer needed (Android 12 and later), or from a computer.
 
 1. Connect to Wi-Fi (any network; nothing is sent over it). On Xiaomi, Redmi and POCO first switch
    on **USB debugging (Security settings)** in *Developer options*.
-2. On the main screen tap **Set up on this phone**. Developer options opens, with a small
-   RPA Console box at the top. (If Developer options is off, tap *OS version* / *Build number*
+2. On the main screen tap **Set up on this phone**. Developer options opens, and RPA Console shows a
+   *one-time setup* notification. (If Developer options is off, tap *OS version* / *Build number*
    seven times in About phone first.)
-3. Tap **Wireless debugging**, switch it on, then tap **Pair device with pairing code**.
-4. Tap the box's code field, type the 6-digit code the phone shows and tap **Pair**.
+3. Tap **Wireless debugging**, switch it on (allow it on this network), then tap **Pair device with
+   pairing code**.
+4. Keep the code on screen, pull down the notification bar, tap **Enter code** in RPA Console's
+   notification and type the 6-digit code.
 
 RPA Console pairs with the phone, gives itself the permission and switches wireless debugging off
-again if it was off. If the box asks for a port, type the number after the `:` that the phone shows
-(in the pairing window, or under *IP address & port* in Wireless debugging).
+again if it was off. If the notification asks for a port, tap **Enter port** and type the number
+after the `:` that the phone shows (in the pairing window, or under *IP address & port* in Wireless
+debugging).
 
 **From a computer:** switch on **USB debugging** (and on Xiaomi, Redmi and POCO also **USB
 debugging (Security settings)**), connect the phone to a computer with

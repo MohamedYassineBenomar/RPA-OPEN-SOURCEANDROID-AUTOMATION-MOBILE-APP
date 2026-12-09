@@ -413,6 +413,9 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == WirelessSetup.REQUEST_NOTIFY && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            WirelessSetup.start(this)
+        }
         if (requestCode == REQUEST_STORAGE) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 AppSettings.setRecordMode(this, pendingRecordMode)

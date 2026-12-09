@@ -21,6 +21,11 @@
          debugging on the phone itself (127.0.0.1), see WirelessSetup. Nothing leaves the phone: the
          text-recognition library's usage-statistics upload is cut off below. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The one-time setup on the phone (SetupService) watches for wireless debugging while the user
+         is in Settings: a foreground service of the "connected device" kind, which needs one of the
+         network permissions (the multicast one is also what finding the ports uses). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <application
         android:allowBackup="true"
@@ -81,6 +86,11 @@
             android:name=".ConsoleService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <service
+            android:name=".SetupService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <service
             android:name=".TouchService"
