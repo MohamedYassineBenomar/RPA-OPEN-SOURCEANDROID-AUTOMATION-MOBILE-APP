@@ -241,6 +241,7 @@ class SetupService : Service() {
         main.removeCallbacks(idleStop)
         if (::ports.isInitialized) ports.stop()
         if (text != null) {
+            Log.i(TAG, "status: $text")
             stopForeground(STOP_FOREGROUND_DETACH)
             status = text
             alert = true

@@ -601,32 +601,41 @@ def settings_tap(text_re, seconds=25):
 
 def tls_port(since):
     """The port wireless debugging listens on: from adbd's property, or its log, or the app's log."""
+    found = re.findall(r"_adb-tls-connect\._tcp on port (\d+)", logs_since(since, "RpaAdbPorts:I"))
+    found += re.findall(r"adb wifi started on port (\d+)", logs_since(since, "adbd:I"))
+    if found:
+        return int(found[-1])
     p = sh("getprop service.adb.tls.port").strip()
-    if p.isdigit() and int(p) > 0:
-        return int(p)
-    found = re.findall(r"adb wifi started on port (\d+)", logs_since(since, "adbd:I"))
-    found += re.findall(r"_adb-tls-connect\._tcp on port (\d+)", logs_since(since, "RpaAdbPorts:I"))
-    return int(found[-1]) if found else 0
+    return int(p) if p.isdigit() and int(p) > 0 else 0
 
 
 def notification_reply(action_re, text):
     """Types [text] into the setup notification's reply field, as a user does from the notification shade."""
-    sh("cmd statusbar expand-notifications")
-    time.sleep(2)
-    xml = ui_dump()
-    act = node(xml, text_re=action_re)
-    if not act:
-        # Collapsed: pull the notification open.
-        title = node(xml, text_re=r"one-time setup")
-        if title:
-            x, y = title[1]
-            sh(f"input swipe {x} {y} {x} {y + 500} 300")
-            time.sleep(1.5)
-            xml = ui_dump()
-            act = node(xml, text_re=action_re)
-    if not act:
+    act, xml = None, ""
+    for attempt in range(3):
+        if attempt == 0:
+            sh("cmd statusbar expand-notifications")
+        else:
+            sh("cmd statusbar collapse")
+            time.sleep(1)
+            sh("input swipe 540 5 540 1600 400")  # pull the shade down by hand
+        time.sleep(2)
+        xml = ui_dump()
+        act = node(xml, text_re=action_re)
+        if not act:
+            # Collapsed: pull the notification open.
+            title = node(xml, text_re=r"one-time setup")
+            if title:
+                x, y = title[1]
+                sh(f"input swipe {x} {y} {x} {y + 500} 300")
+                time.sleep(1.5)
+                xml = ui_dump()
+                act = node(xml, text_re=action_re)
+        if act:
+            break
         texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)]
-        log(f"no {action_re} in the notification shade: {texts[:30]}")
+        log(f"no {action_re} in the notification shade yet: {texts[:30]} | {focus_info()}")
+    if not act:
         sh("cmd statusbar collapse")
         return False
     tap(*act[1])
@@ -643,6 +652,14 @@ def notification_reply(action_re, text):
     return True
 
 
+def wifi_debugging_on():
+    return sh("settings get global adb_wifi_enabled").strip() == "1"
+
+
+def developer_options_ready():
+    return "Development" in sh("cmd package resolve-activity --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
+
+
 def wireless_setup():
     """The one-time setup on the phone itself: RPA Console pairs with wireless debugging (Android 12+)
     and gives itself the permission through it, as a user without a computer would: the pairing code
@@ -653,8 +670,15 @@ def wireless_setup():
     sh("settings put global development_settings_enabled 1")
     sh("settings put global adb_wifi_enabled 0")
     # Settings shows Developer options once it has seen them switched on, as after the 7 taps.
-    sh("am start -W -a android.settings.SETTINGS")
-    time.sleep(2)
+    sh("am start -W -f 0x10008000 -a android.settings.SETTINGS")
+    if not wait_for(developer_options_ready, 6, 1):
+        sh("am start -W -a android.settings.ACCESSIBILITY_SETTINGS")  # any settings page shows them
+        if not wait_for(developer_options_ready, 8, 1):
+            log("Settings has not shown Developer options yet: switching its screen on")
+            for cls in ("DevelopmentSettingsDashboardActivity", "DevelopmentSettingsActivity"):
+                sh(f"pm enable 'com.android.settings/.Settings${cls}'")
+    check("Developer options can be opened", wait_for(developer_options_ready, 10, 1),
+          sh("cmd package resolve-activity --brief -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS"))
     btn = main_find("autoTouchSetupButton")
     if not check("the main screen offers the setup on this phone", btn is not None):
         return
@@ -668,15 +692,15 @@ def wireless_setup():
 
     # What the Wireless debugging switch does; Android first asks whether to allow this network.
     sh("settings put global adb_wifi_enabled 1")
-    for _ in range(8):
+    for _ in range(10):
         time.sleep(1.5)
-        if tls_port(since):
+        if wifi_debugging_on() and tls_port(since):
             break
         allow = node(ui_dump(), text_re=r"^allow$")
         if allow:
             log("allowing wireless debugging on this network")
             tap(*allow[1])
-    port = wait_for(lambda: tls_port(since), 15)
+    port = wait_for(lambda: wifi_debugging_on() and tls_port(since), 15) or 0
     if not check("wireless debugging comes on", port > 0,
                  sh("settings get global adb_wifi_enabled").strip() + " | " + focus_info()):
         thumbnail(screenshot("15-no-wireless-debugging"), "no-wireless-debugging", width=300, force=True)
@@ -687,11 +711,23 @@ def wireless_setup():
     if "Development" not in focus_info():
         sh("am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
         time.sleep(2)
-    if not check("Wireless debugging opens from Developer options", settings_tap(r"^wireless debugging$")):
-        thumbnail(screenshot("15-no-wireless-item"), "no-wireless-item", width=300, force=True)
-        return
-    time.sleep(2)
-    if not check("Pair device with pairing code opens", settings_tap(r"^pair device with pairing code$")):
+    opened = False
+    for attempt in range(3):
+        if attempt:
+            sh("input keyevent KEYCODE_BACK")
+            time.sleep(1)
+            sh("am start -W -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS")
+            time.sleep(2)
+        if not settings_tap(r"^wireless debugging$"):
+            continue
+        time.sleep(2)
+        if settings_tap(r"^pair device with pairing code$", 12):
+            opened = True
+            break
+        texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
+        log(f"no pairing item yet: {texts[:40]} | {focus_info()} | adb_wifi_enabled="
+            + sh("settings get global adb_wifi_enabled").strip())
+    if not check("Pair device with pairing code opens from Wireless debugging", opened):
         thumbnail(screenshot("15-no-pair-item"), "no-pair-item", width=300, force=True)
         return
     code, pairing_port, texts = None, 0, []
