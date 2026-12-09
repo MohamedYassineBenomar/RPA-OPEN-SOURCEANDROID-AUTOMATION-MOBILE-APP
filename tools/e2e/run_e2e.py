@@ -143,6 +143,9 @@ def tap(x, y):
     sh(f"input tap {int(x)} {int(y)}")
 
 
+# The permission that lets the app switch Touch control back on by itself (given once with adb).
+WRITE_SECURE = "android.permission.WRITE_SECURE_SETTINGS"
+
 # Whether Touch control should be on. The app only lets a script run, and only starts the console,
 # while Touch control is really working, so after every dump (which suspends it) wait for it again.
 TOUCH_EXPECTED = [False]
@@ -583,6 +586,8 @@ def main():
 
     adb("uninstall", PKG)  # a clean start, also when this is a retry
     log(adb("install", "-r", "-g", apk, timeout=300).strip())
+    # Touch control switching itself back on is tested near the end; until then the app may not do it.
+    sh(f"pm revoke {PKG} {WRITE_SECURE}")
     sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
     sh(f"appops set {PKG} PROJECT_MEDIA allow")
     sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
@@ -1082,6 +1087,35 @@ def main():
                 time.sleep(1.5)
         close_console(bubble)
 
+    # --- with the one-time permission, Touch control switches itself back on -------------------------
+    sh(f"pm grant {PKG} {WRITE_SECURE}")
+    granted = sh(f"dumpsys package {PKG} | grep -i 'WRITE_SECURE_SETTINGS'").strip()
+    check("the one-time permission for switching back on can be given with adb", "granted=true" in granted, granted)
+    # The phone switches it off while the console runs: it comes back by itself.
+    sh("settings delete secure enabled_accessibility_services")
+    back = wait_for(touch_service_bound, 20)
+    check("Touch control switches itself back on while the console runs", back,
+          sh("settings get secure enabled_accessibility_services").strip())
+    # Like Xiaomi closing the app from Recent apps: a force stop, and the switch is off. Opening the
+    # app switches it back on, with no settings page.
+    TOUCH_EXPECTED[0] = False
+    sh(f"am force-stop {PKG}")
+    sh("settings delete secure enabled_accessibility_services")
+    wait_for(lambda: not touch_service_bound(), 10)
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    back = wait_for(touch_service_bound, 20)
+    check("after the app was closed completely, opening it switches Touch control back on", back,
+          sh("settings get secure enabled_accessibility_services").strip() + " | " + focus_info())
+    TOUCH_EXPECTED[0] = bool(back)
+    check("no settings page opened for it", "com.android.settings" not in focus_info(), focus_info())
+    state = node(main_screen(), rid="touchState")
+    check("the main screen reports Touch control as On again", bool(state and state[0].get("text") == "On"),
+          state[0].get("text") if state else "missing")
+    auto = main_find("autoTouchText")
+    text = html.unescape(auto[0].get("text", "")) if auto else ""
+    check("the main screen says Touch control switches back on by itself", "by itself" in text, text[:160])
+    screenshot("13-auto-touch")
+
     crashes = adb("logcat", "-d", "-b", "crash")
     check("app did not crash", PKG not in crashes, crashes[-1500:])
     sh(f"am force-stop {PKG}")
@@ -1098,7 +1132,7 @@ if __name__ == "__main__":
         try:
             print("----- app log -----")
             print(adb("logcat", "-d", "-v", "time", "-s", "RpaScript:V", "RpaConsole:V", "RpaCapture:V",
-                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "AndroidRuntime:E")[-6000:])
+                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "AndroidRuntime:E")[-6000:])
         except Exception:
             pass
     if FAILURES:

@@ -24,8 +24,8 @@ object Permissions {
     fun touchBroken(context: Context): Boolean = !TouchService.isWorking && TouchService.isSwitchedOn(context)
 
     /**
-     * True when everything a script needs is in place. Otherwise explains what is missing, opens the
-     * page that grants it, and returns false. [needOverlay] is false where the console is already
+     * True when everything a script needs is in place (or Touch control is switching itself back on,
+     * see [AutoTouch]). Otherwise explains what is missing, opens the page that grants it, and returns false. [needOverlay] is false where the console is already
      * on screen (and so has the overlay permission).
      */
     fun ensure(context: Context, needOverlay: Boolean): Boolean {
@@ -34,7 +34,8 @@ object Permissions {
             openOverlaySettings(context)
             return false
         }
-        if (touchMissing(context)) {
+        // Where the app may switch it back on by itself, it will be working in a moment.
+        if (touchMissing(context) && !AutoTouch.turnOn(context, byUser = true)) {
             val text = if (touchBroken(context)) context.getString(R.string.need_touch_broken)
             else context.getString(R.string.need_touch_open) +
                 if (Build.VERSION.SDK_INT >= 33) "\n" + context.getString(R.string.need_touch_restricted) else ""

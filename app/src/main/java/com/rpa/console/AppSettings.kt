@@ -41,6 +41,16 @@ object AppSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_TOUCH_LOCK, on).apply()
     }
 
+    // Touch control is switched back on by itself when Android switches it off (see AutoTouch).
+    private const val KEY_AUTO_TOUCH = "auto_touch"
+
+    fun autoTouch(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_TOUCH, true)
+
+    fun setAutoTouch(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO_TOUCH, on).apply()
+    }
+
     // The order of projects, scripts and versions in the console's projects list.
     private const val KEY_NEWEST_FIRST = "picker_newest_first"
 

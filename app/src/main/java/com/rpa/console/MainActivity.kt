@@ -39,6 +39,11 @@ class MainActivity : Activity() {
     private lateinit var lockOn: Button
     private lateinit var lockOff: Button
     private lateinit var lockText: TextView
+    private lateinit var autoButtons: View
+    private lateinit var autoOn: Button
+    private lateinit var autoOff: Button
+    private lateinit var autoText: TextView
+    private lateinit var autoCopy: Button
     private lateinit var shotBox: View
     private lateinit var shotButtons: List<Button>
     private lateinit var shotOther: Button
@@ -133,6 +138,25 @@ class MainActivity : Activity() {
             AppSettings.setTouchLock(this, false)
             refresh()
         }
+        autoButtons = findViewById(R.id.autoTouchButtons)
+        autoOn = findViewById(R.id.autoTouchOnButton)
+        autoOff = findViewById(R.id.autoTouchOffButton)
+        autoText = findViewById(R.id.autoTouchText)
+        autoCopy = findViewById(R.id.autoTouchCopyButton)
+        autoOn.setOnClickListener {
+            AppSettings.setAutoTouch(this, true)
+            AutoTouch.turnOn(this, byUser = true)
+            refresh()
+        }
+        autoOff.setOnClickListener {
+            AppSettings.setAutoTouch(this, false)
+            refresh()
+        }
+        autoCopy.setOnClickListener {
+            getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("adb", AutoTouch.command(this)))
+            Toast.makeText(this, R.string.auto_touch_copied, Toast.LENGTH_SHORT).show()
+        }
         // Video or screenshots, in AppSettings.FORMAT_* order.
         formatButtons = listOf(R.id.recordVideoButton, R.id.recordShotsButton).map { findViewById(it) }
         formatButtons.forEachIndexed { format, button ->
@@ -210,11 +234,16 @@ class MainActivity : Activity() {
     }
 
     /** Touch control can start or stop while this screen is shown (from its settings page, or Android). */
-    private val touchListener = Runnable { refresh() }
+    private val touchListener = Runnable {
+        AutoTouch.turnOn(this)
+        refresh()
+    }
 
     override fun onResume() {
         super.onResume()
         TouchService.addListener(touchListener)
+        // The phone may have switched Touch control off while the app was closed: back on by itself.
+        AutoTouch.turnOn(this)
         refresh()
     }
 
@@ -276,6 +305,18 @@ class MainActivity : Activity() {
         lockOn.setBackgroundResource(if (locked) R.drawable.btn_selected else R.drawable.btn_secondary)
         lockOff.setBackgroundResource(if (locked) R.drawable.btn_secondary else R.drawable.btn_selected)
         lockText.setText(if (locked) R.string.touch_lock_on_text else R.string.touch_lock_off_text)
+
+        val permitted = AutoTouch.permitted(this)
+        val auto = AppSettings.autoTouch(this)
+        autoButtons.visibility = if (permitted) View.VISIBLE else View.GONE
+        autoCopy.visibility = if (permitted) View.GONE else View.VISIBLE
+        autoOn.setBackgroundResource(if (auto) R.drawable.btn_selected else R.drawable.btn_secondary)
+        autoOff.setBackgroundResource(if (auto) R.drawable.btn_secondary else R.drawable.btn_selected)
+        autoText.text = when {
+            !permitted -> getString(R.string.auto_touch_setup_text, AutoTouch.command(this))
+            auto -> getString(R.string.auto_touch_on_text)
+            else -> getString(R.string.auto_touch_off_text)
+        }
 
         val shots = AppSettings.recordFormat(this) == AppSettings.FORMAT_SHOTS
         formatButtons.forEachIndexed { format, button ->

@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class TouchService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
+        AutoTouch.worked()
         changed(stopped = false)
     }
 

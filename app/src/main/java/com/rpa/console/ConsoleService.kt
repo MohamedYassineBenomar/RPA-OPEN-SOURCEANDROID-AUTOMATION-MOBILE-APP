@@ -99,7 +99,9 @@ class ConsoleService : Service() {
             // Give the mirror a moment to deliver its first frame.
             main.postDelayed({ startRecording() }, 600)
         }
-        if (TouchService.showsAsStopped(this)) ui?.appendLog(getString(R.string.touch_start_note))
+        if (TouchService.showsAsStopped(this)) {
+            ui?.appendLog(getString(if (AutoTouch.underWay(this)) R.string.auto_touch_log else R.string.touch_start_note))
+        }
         pendingNote?.let { ui?.note(it) }
         pendingNote = null
         return START_NOT_STICKY

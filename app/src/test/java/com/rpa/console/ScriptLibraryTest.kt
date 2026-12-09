@@ -303,3 +303,27 @@ class ScreenshotNameTest {
         org.junit.Assert.assertEquals(auto, name("..."))
     }
 }
+
+class AutoTouchSettingTest {
+    private val pkg = "com.rpa.console"
+    private val cls = "com.rpa.console.TouchService"
+
+    @Test
+    fun switchesOnlyOurServiceOnOrOffAndKeepsTheOthers() {
+        assertEquals("$pkg/$cls", AutoTouch.servicesWith(null, pkg, cls, true))
+        assertEquals("$pkg/$cls", AutoTouch.servicesWith("", pkg, cls, true))
+        assertEquals("", AutoTouch.servicesWith(null, pkg, cls, false))
+        // Others stay, in their order; ours is not listed twice, in either of its spellings.
+        assertEquals(
+            "a.b/a.b.Svc:x.y/.Other:$pkg/$cls",
+            AutoTouch.servicesWith("a.b/a.b.Svc:$pkg/.TouchService:x.y/.Other", pkg, cls, true),
+        )
+        assertEquals(
+            "a.b/a.b.Svc:x.y/.Other",
+            AutoTouch.servicesWith("a.b/a.b.Svc:$pkg/$cls::x.y/.Other", pkg, cls, false),
+        )
+        assertEquals("a.b/a.b.Svc", AutoTouch.servicesWith("a.b/a.b.Svc:$pkg/.TouchService", pkg, cls, false))
+        // Another app's service with a similar name is not ours.
+        assertEquals("com.rpa.console2/$cls:$pkg/$cls", AutoTouch.servicesWith("com.rpa.console2/$cls", pkg, cls, true))
+    }
+}
