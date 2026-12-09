@@ -14,7 +14,10 @@ Scripts can read pixel colours from the screen, tap and swipe, draw text on scre
 `var`, `Point`, `Color.getAll`, `click`, `CParam`, `OnScreenText`, `Region.readAsNumber` … — run
 unchanged.
 
-The app works fully offline: it does not request the internet permission.
+The app works fully offline. It holds the network permission only for the one-time
+[setup on the phone](#touch-control-that-switches-itself-back-on), which talks to the phone's own
+wireless debugging at `127.0.0.1`; nothing is sent to any other address (the text-reading library's
+usage reports are cut out of the app).
 
 ## Install
 
@@ -57,17 +60,34 @@ away in Recent apps or when battery saver steps in, and Android then switches th
 control **off**. Switching it on again means the settings page and its warning, every time.
 
 RPA Console can switch it back on **by itself**, within a second and with no settings page, once
-you give it one permission. No screen on the phone can give it; it is given **once, from a
-computer**:
+you give it one permission. It is given **once**, through Android's debugging — on the phone
+itself, no computer needed (Android 12 and later), or from a computer.
 
-1. On the phone, open *Developer options* and switch on **USB debugging**. On Xiaomi, Redmi and
-   POCO also switch on **USB debugging (Security settings)**.
-2. Connect the phone to a computer with [platform-tools](https://developer.android.com/tools/releases/platform-tools)
-   and run (the main screen has a **Copy the command** button):
+**On the phone itself (Android 12 and later):**
 
-   ```
-   adb shell pm grant com.rpa.console android.permission.WRITE_SECURE_SETTINGS
-   ```
+1. Connect to Wi-Fi (any network; nothing is sent over it). On Xiaomi, Redmi and POCO first switch
+   on **USB debugging (Security settings)** in *Developer options*.
+2. On the main screen tap **Set up on this phone**. Developer options opens, and RPA Console shows a
+   *one-time setup* notification. (If Developer options is off, tap *OS version* / *Build number*
+   seven times in About phone first.)
+3. Tap **Wireless debugging**, switch it on (allow it on this network), then tap **Pair device with
+   pairing code**.
+4. Keep the code on screen, pull down the notification bar, tap **Enter code** in RPA Console's
+   notification and type the 6-digit code.
+
+RPA Console pairs with the phone, gives itself the permission and switches wireless debugging off
+again if it was off. If the notification asks for a port, tap **Enter port** and type the number
+after the `:` that the phone shows (in the pairing window, or under *IP address & port* in Wireless
+debugging).
+
+**From a computer:** switch on **USB debugging** (and on Xiaomi, Redmi and POCO also **USB
+debugging (Security settings)**), connect the phone to a computer with
+[platform-tools](https://developer.android.com/tools/releases/platform-tools) and run (the main
+screen has a **Copy the command** button):
+
+```
+adb shell pm grant com.rpa.console android.permission.WRITE_SECURE_SETTINGS
+```
 
 The permission stays until the app is uninstalled — updates keep it. From then on the main
 screen's Touch control card shows **Switch back on by itself: On / Off**. With it on, opening the

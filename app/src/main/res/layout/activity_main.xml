@@ -290,6 +290,19 @@
                 android:textSize="12sp" />
 
             <Button
+                android:id="@+id/autoTouchSetupButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/btn_primary"
+                android:minWidth="96dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="@string/auto_touch_setup_phone"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF" />
+
+            <Button
                 android:id="@+id/autoTouchCopyButton"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
