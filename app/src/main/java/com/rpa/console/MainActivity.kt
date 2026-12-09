@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var autoOff: Button
     private lateinit var autoText: TextView
     private lateinit var autoCopy: Button
+    private lateinit var autoSetup: Button
     private lateinit var shotBox: View
     private lateinit var shotButtons: List<Button>
     private lateinit var shotOther: Button
@@ -143,6 +144,8 @@ class MainActivity : Activity() {
         autoOff = findViewById(R.id.autoTouchOffButton)
         autoText = findViewById(R.id.autoTouchText)
         autoCopy = findViewById(R.id.autoTouchCopyButton)
+        autoSetup = findViewById(R.id.autoTouchSetupButton)
+        autoSetup.setOnClickListener { WirelessSetup.start(this) }
         autoOn.setOnClickListener {
             AppSettings.setAutoTouch(this, true)
             AutoTouch.turnOn(this, byUser = true)
@@ -310,6 +313,7 @@ class MainActivity : Activity() {
         val auto = AppSettings.autoTouch(this)
         autoButtons.visibility = if (permitted) View.VISIBLE else View.GONE
         autoCopy.visibility = if (permitted) View.GONE else View.VISIBLE
+        autoSetup.visibility = if (permitted || !WirelessSetup.supported) View.GONE else View.VISIBLE
         autoOn.setBackgroundResource(if (auto) R.drawable.btn_selected else R.drawable.btn_secondary)
         autoOff.setBackgroundResource(if (auto) R.drawable.btn_secondary else R.drawable.btn_selected)
         autoText.text = when {
