@@ -56,13 +56,17 @@ object WirelessSetup {
     fun developerOptionsOn(context: Context): Boolean =
         Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
 
-    /** Developer options, scrolled to Wireless debugging; About phone when they are not switched on yet. */
+    /**
+     * Developer options, scrolled to Wireless debugging; About phone when they are not switched on yet.
+     * In a fresh Settings task: otherwise Android may just bring back the settings page left open
+     * last (such as the Touch control switch) instead.
+     */
     fun developerOptionsIntent(context: Context): Intent =
         if (developerOptionsOn(context)) {
             Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
         } else {
             Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
     fun openDeveloperOptions(context: Context) {
         try {
