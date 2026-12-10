@@ -787,12 +787,21 @@ def wireless_setup():
     log_button = main_find("autoTouchSetupLogButton")
     if check("the main screen offers the setup log", log_button is not None):
         tap(*log_button[1])
-        time.sleep(1.5)
-        shown = node(ui_dump(), rid="setupLogText")
-        text = html.unescape(shown[0].get("text", "")) if shown else ""
-        check("the setup log tells each step", all(w in text for w in ("pairing on port", "paired", "permission given")),
-              text[-400:])
-        screenshot("17-setup-log")
+        xml = ""
+        for _ in range(6):
+            time.sleep(1)
+            xml = ui_dump()
+            if "permission given" in xml:
+                break
+        text = html.unescape(xml)
+        ok = all(w in text for w in ("pairing on port", "paired", "permission given"))
+        if not ok:
+            ids = re.findall(r'resource-id="([^"]+)"', xml)
+            log(f"setup log window: {focus_info()} | ids {ids[:20]} | texts {[t[:80] for t in re.findall(r'text=\"([^\"]+)\"', xml)][:20]}")
+            thumbnail(screenshot("17-setup-log"), "setup-log", width=300, force=True)
+        else:
+            screenshot("17-setup-log")
+        check("the setup log tells each step", ok, text[-300:] if ok else "")
         sh("input keyevent KEYCODE_BACK")
 
 
