@@ -80,6 +80,12 @@ again if it was off. If the notification asks for a port, tap **Enter port** and
 after the `:` that the phone shows (in the pairing window, or under *IP address & port* in Wireless
 debugging).
 
+The notification shows each step (pairing, connecting) and never waits more than 45 seconds: if
+nothing answers, it says at which step. On Xiaomi, set RPA Console's *Battery saver* to *No
+restrictions* first (App info → Battery saver), so that it keeps working while you are in Settings.
+The main screen shows the setup's last message and a **Setup log** button: it lists every step, and
+**Copy** puts it on the clipboard to send when asking for help.
+
 **From a computer:** switch on **USB debugging** (and on Xiaomi, Redmi and POCO also **USB
 debugging (Security settings)**), connect the phone to a computer with
 [platform-tools](https://developer.android.com/tools/releases/platform-tools) and run (the main

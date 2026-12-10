@@ -767,7 +767,7 @@ def wireless_setup():
                 answered.add(kind)
                 log(f"the setup asks for the {kind} port: typing {value}")
                 notification_reply(r"^enter port$", value)
-        if re.search(r"status: (That code|Could not|Android refused|The setup failed)", logs):
+        if re.search(r"status: (That code|Could not|Android refused|The setup failed|No answer)", logs):
             break
         time.sleep(1)
     status = [l for l in logs_since(replied, "RpaSetup:V").splitlines() if l.strip()]
@@ -781,6 +781,19 @@ def wireless_setup():
           sh("settings get global adb_wifi_enabled").strip())
     check("the setup notification says it is done",
           wait_for(lambda: "Done" in logs_since(replied, "RpaSetup:V"), 5), " / ".join(status)[-300:])
+
+    # On a phone without a computer, the setup log on the main screen is the way to see what happened.
+    sh("cmd statusbar collapse")
+    log_button = main_find("autoTouchSetupLogButton")
+    if check("the main screen offers the setup log", log_button is not None):
+        tap(*log_button[1])
+        time.sleep(1.5)
+        shown = node(ui_dump(), rid="setupLogText")
+        text = html.unescape(shown[0].get("text", "")) if shown else ""
+        check("the setup log tells each step", all(w in text for w in ("pairing on port", "paired", "permission given")),
+              text[-400:])
+        screenshot("17-setup-log")
+        sh("input keyevent KEYCODE_BACK")
 
 
 def main():
