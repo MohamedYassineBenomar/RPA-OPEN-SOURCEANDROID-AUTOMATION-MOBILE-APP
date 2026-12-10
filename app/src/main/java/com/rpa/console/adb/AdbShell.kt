@@ -14,11 +14,21 @@ import javax.net.ssl.SSLSocket
  * Runs one shell command through Android's wireless debugging on this phone, with a key paired
  * before ([AdbPairing]): the adb protocol's CNXN, then TLS (STLS), then OPEN "shell:…".
  */
-internal class AdbShell(private val port: Int, private val key: AdbKey) {
+internal class AdbShell(private val port: Int, private val key: AdbKey) : Cancellable {
+    @Volatile
+    private var socket: Socket? = null
+
+    override fun cancel() {
+        try {
+            socket?.close()
+        } catch (e: IOException) {
+            // closed already
+        }
+    }
 
     /** Runs [command] and returns what it printed. Throws an IOException when the connection fails. */
     fun run(command: String): String {
-        Socket().use { plain ->
+        Socket().also { socket = it }.use { plain ->
             plain.tcpNoDelay = true
             plain.connect(InetSocketAddress(AdbPairing.LOCALHOST, port), AdbPairing.CONNECT_TIMEOUT_MS)
             plain.soTimeout = AdbPairing.READ_TIMEOUT_MS

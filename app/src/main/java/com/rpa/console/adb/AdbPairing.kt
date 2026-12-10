@@ -19,6 +19,11 @@ import javax.net.ssl.SSLSocket
 /** The pairing code was not the one the phone shows. */
 internal class WrongPairingCode : IOException("wrong pairing code")
 
+/** A connection that another thread can break off. */
+internal interface Cancellable {
+    fun cancel()
+}
+
 /**
  * Pairs [key] with Android's wireless debugging on this phone, as `adb pair` does (adb's
  * pairing_connection.cpp): TLS 1.3, then SPAKE2 on the pairing code plus a key exported from the TLS
@@ -26,11 +31,22 @@ internal class WrongPairingCode : IOException("wrong pairing code")
  * TLS key has a public API from then on).
  */
 @RequiresApi(Build.VERSION_CODES.S)
-internal class AdbPairing(private val port: Int, private val code: String, private val key: AdbKey, private val name: String) {
+internal class AdbPairing(private val port: Int, private val code: String, private val key: AdbKey, private val name: String) : Cancellable {
+    @Volatile
+    private var socket: Socket? = null
+
+    /** Closes the connection, so that a [pair] waiting for an answer stops with an IOException. */
+    override fun cancel() {
+        try {
+            socket?.close()
+        } catch (e: IOException) {
+            // closed already
+        }
+    }
 
     /** Pairs, or throws: [WrongPairingCode], or an IOException when the pairing service cannot be reached. */
     fun pair() {
-        Socket().use { plain ->
+        Socket().also { socket = it }.use { plain ->
             plain.tcpNoDelay = true
             plain.connect(InetSocketAddress(LOCALHOST, port), CONNECT_TIMEOUT_MS)
             plain.soTimeout = READ_TIMEOUT_MS

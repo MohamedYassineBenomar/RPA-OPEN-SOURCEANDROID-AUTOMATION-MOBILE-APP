@@ -45,6 +45,8 @@ class MainActivity : Activity() {
     private lateinit var autoText: TextView
     private lateinit var autoCopy: Button
     private lateinit var autoSetup: Button
+    private lateinit var setupStatus: TextView
+    private lateinit var setupLog: Button
     private lateinit var shotBox: View
     private lateinit var shotButtons: List<Button>
     private lateinit var shotOther: Button
@@ -146,6 +148,9 @@ class MainActivity : Activity() {
         autoCopy = findViewById(R.id.autoTouchCopyButton)
         autoSetup = findViewById(R.id.autoTouchSetupButton)
         autoSetup.setOnClickListener { WirelessSetup.start(this) }
+        setupStatus = findViewById(R.id.autoTouchSetupStatus)
+        setupLog = findViewById(R.id.autoTouchSetupLogButton)
+        setupLog.setOnClickListener { showSetupLog() }
         autoOn.setOnClickListener {
             AppSettings.setAutoTouch(this, true)
             AutoTouch.turnOn(this, byUser = true)
@@ -314,6 +319,10 @@ class MainActivity : Activity() {
         autoButtons.visibility = if (permitted) View.VISIBLE else View.GONE
         autoCopy.visibility = if (permitted) View.GONE else View.VISIBLE
         autoSetup.visibility = if (permitted || !WirelessSetup.supported) View.GONE else View.VISIBLE
+        val lastSetup = if (permitted) null else SetupLog.status(this)
+        setupStatus.visibility = if (lastSetup != null) View.VISIBLE else View.GONE
+        setupStatus.text = lastSetup?.let { getString(R.string.setup_last_status, it) }
+        setupLog.visibility = if (SetupLog.isEmpty(this)) View.GONE else View.VISIBLE
         autoOn.setBackgroundResource(if (auto) R.drawable.btn_selected else R.drawable.btn_secondary)
         autoOff.setBackgroundResource(if (auto) R.drawable.btn_secondary else R.drawable.btn_selected)
         autoText.text = when {
@@ -409,6 +418,32 @@ class MainActivity : Activity() {
                 refresh()
             }
         }
+    }
+
+    /** What the one-time setup did, to read or copy (and send) on a phone without a computer. */
+    private fun showSetupLog() {
+        val text = SetupLog.text(this).ifBlank { "-" }
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val view = TextView(this).apply {
+            this.text = text
+            id = R.id.setupLogText
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(view) }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.setup_log_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.setup_log_copy) { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("setup log", text))
+                Toast.makeText(this, R.string.setup_log_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.setup_log_close, null)
+            .show()
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

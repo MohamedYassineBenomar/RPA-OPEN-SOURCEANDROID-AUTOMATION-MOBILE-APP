@@ -12,6 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -19,6 +21,7 @@ import com.rpa.console.adb.AdbKey
 import com.rpa.console.adb.AdbPairing
 import com.rpa.console.adb.AdbPorts
 import com.rpa.console.adb.AdbShell
+import com.rpa.console.adb.Cancellable
 import com.rpa.console.adb.WrongPairingCode
 import java.io.File
 import java.io.IOException
@@ -55,6 +58,19 @@ class SetupService : Service() {
 
     private val idleStop = Runnable { finishSetup(null) }
 
+    /** Counts the attempts: what an attempt reports after a newer one started (or it timed out) is dropped. */
+    private var attempts = 0
+
+    /** What the running attempt is doing, for the time-out message. */
+    @Volatile
+    private var step = ""
+
+    /** The connection the running attempt waits on, broken off when it takes too long. */
+    @Volatile
+    private var running: Cancellable? = null
+
+    private var lastShown = 0L
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -72,6 +88,7 @@ class SetupService : Service() {
             Log.w(TAG, "cannot show the setup notification", e)
         }
         ports = AdbPorts(this)
+        ports.log = { log(it) }
         ports.start()
     }
 
@@ -86,8 +103,12 @@ class SetupService : Service() {
             else -> if (!working) {
                 finished = false
                 ask = Ask.CODE
+                log("setup started: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}, " +
+                    "developer options ${if (WirelessSetup.developerOptionsOn(this)) "on" else "off"}, " +
+                    "wireless debugging ${if (Settings.Global.getInt(contentResolver, ADB_WIFI, 0) == 1) "on" else "off"}, " +
+                    "paired before: $paired")
                 setStatus(steps(), alert = true)
-                Log.i(TAG, "waiting for the pairing code")
+                log("waiting for the pairing code")
             }
         }
         main.removeCallbacks(idleStop)
@@ -117,6 +138,7 @@ class SetupService : Service() {
                 code = numbers.firstOrNull { it.length == 6 }.orEmpty()
                 port = numbers.firstOrNull { it.length in 2..5 }?.toInt()
                 if (code.isEmpty() && !(retry && paired)) {
+                    log("typed \"${text.take(40)}\": no 6-digit code in it")
                     setStatus(getString(R.string.setup_need_code), alert = true)
                     return
                 }
@@ -124,76 +146,142 @@ class SetupService : Service() {
             Ask.PAIRING_PORT, Ask.CONNECT_PORT -> {
                 port = numbers.lastOrNull { it.length in 2..5 }?.toInt()
                 if (port == null) {
+                    log("typed \"${text.take(40)}\": no port in it")
                     setStatus(getString(if (mode == Ask.PAIRING_PORT) R.string.setup_ask_pairing_port else R.string.setup_ask_connect_port), alert = true)
                     return
                 }
                 if (mode == Ask.PAIRING_PORT) code = pendingCode
             }
         }
+        log(
+            when {
+                retry -> "try again"
+                mode == Ask.CODE -> "code typed" + (port?.let { " with port $it" } ?: "")
+                else -> "port $port typed"
+            }
+        )
         working = true
+        val attempt = ++attempts
+        step = getString(R.string.setup_step_start)
         setStatus(getString(R.string.setup_working), alert = false)
-        Thread({ work(mode, code, port) }, "rpa-setup").start()
+        main.postDelayed({ timeOut(attempt) }, WORK_LIMIT_MS)
+        Thread({
+            val wake = try {
+                getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rpa:setup").apply { acquire(WORK_LIMIT_MS) }
+            } catch (e: Exception) {
+                null
+            }
+            try {
+                work(attempt, mode, code, port)
+            } catch (t: Throwable) {
+                log("the setup broke: $t")
+                fail(attempt, getString(R.string.setup_failed, t.toString()))
+            } finally {
+                running = null
+                try {
+                    wake?.release()
+                } catch (e: Exception) {
+                    // released by its timeout
+                }
+            }
+        }, "rpa-setup").start()
+    }
+
+    /** The attempt still runs after [WORK_LIMIT_MS]: break it off and say where it was. */
+    private fun timeOut(attempt: Int) {
+        if (!working || attempt != attempts) return
+        log("no answer for ${WORK_LIMIT_MS / 1000} s while ${step}: breaking off")
+        attempts++ // what the attempt still reports is out of date
+        running?.cancel()
+        working = false
+        ask = Ask.CODE
+        setStatus(getString(R.string.setup_timeout, step), alert = true)
     }
 
     /** Runs on a background thread: pair (unless done before), connect, grant, check. */
-    private fun work(mode: Ask, code: String, typedPort: Int?) {
-        val key = try {
-            AdbKey.load(File(filesDir, "adb/key"))
-        } catch (e: Exception) {
-            fail(getString(R.string.setup_failed, e.message ?: e.javaClass.simpleName))
-            return
-        }
+    private fun work(attempt: Int, mode: Ask, code: String, typedPort: Int?) {
+        val key = AdbKey.load(File(filesDir, "adb/key"))
         val name = "rpa-console@" + Build.MODEL.replace(' ', '-')
         if (code.length == 6) {
-            val p = typedPort ?: waitFor({ ports.pairingPort }, 5000)
-            if (p <= 0) {
-                askFor(Ask.PAIRING_PORT, getString(R.string.setup_ask_pairing_port), code)
+            val candidates = if (typedPort != null) listOf(typedPort) else {
+                waitFor({ ports.pairingPort }, 5000)
+                ports.pairingPorts()
+            }
+            if (candidates.isEmpty()) {
+                askFor(attempt, Ask.PAIRING_PORT, getString(R.string.setup_ask_pairing_port), code)
                 return
             }
-            Log.i(TAG, "pairing on port $p")
-            try {
-                AdbPairing(p, code, key, name).pair()
-            } catch (e: WrongPairingCode) {
-                fail(getString(R.string.setup_wrong_code))
-                return
-            } catch (e: Exception) {
-                Log.w(TAG, "pairing failed", e)
-                fail(getString(R.string.setup_no_pairing, e.message ?: e.javaClass.simpleName))
+            var lastError: Exception? = null
+            var done = false
+            for (p in candidates) {
+                step = getString(R.string.setup_step_pairing, p)
+                log("pairing on port $p")
+                update(attempt, getString(R.string.setup_pairing_on, p))
+                try {
+                    AdbPairing(p, code, key, name).also { running = it }.pair()
+                    done = true
+                    break
+                } catch (e: WrongPairingCode) {
+                    log("the phone did not take the code")
+                    fail(attempt, getString(R.string.setup_wrong_code))
+                    return
+                } catch (e: Exception) {
+                    log("pairing on port $p failed: $e")
+                    lastError = e
+                }
+            }
+            if (!done) {
+                fail(attempt, getString(R.string.setup_no_pairing, lastError?.message ?: lastError?.javaClass?.simpleName ?: "?"))
                 return
             }
-            Log.i(TAG, "paired")
+            log("paired")
             AppSettings.setAdbPaired(this, true)
             main.post { paired = true }
-            update(getString(R.string.setup_connecting))
         }
-        val c = if (mode == Ask.CONNECT_PORT && typedPort != null) typedPort
-        else waitFor({ ports.connectPort.takeIf { it > 0 } ?: propertyPort() }, 8000)
-        if (c <= 0) {
-            askFor(Ask.CONNECT_PORT, getString(R.string.setup_ask_connect_port), "")
+        val candidates = if (mode == Ask.CONNECT_PORT && typedPort != null) listOf(typedPort) else {
+            waitFor({ ports.connectPort.takeIf { it > 0 } ?: propertyPort() }, 8000)
+            (ports.connectPorts() + listOf(propertyPort()).filter { it > 0 }).distinct()
+        }
+        if (candidates.isEmpty()) {
+            askFor(attempt, Ask.CONNECT_PORT, getString(R.string.setup_ask_connect_port), "")
             return
         }
-        Log.i(TAG, "connecting on port $c")
-        val out = try {
-            AdbShell(c, key).run(GRANT.format(packageName))
-        } catch (e: Exception) {
-            Log.w(TAG, "connecting failed", e)
-            fail(getString(R.string.setup_no_connect, e.message ?: e.javaClass.simpleName))
+        var out: String? = null
+        var lastError: Exception? = null
+        for (c in candidates) {
+            step = getString(R.string.setup_step_connecting, c)
+            log("connecting on port $c")
+            update(attempt, getString(R.string.setup_connecting_on, c))
+            try {
+                out = AdbShell(c, key).also { running = it }.run(GRANT.format(packageName))
+                break
+            } catch (e: Exception) {
+                log("connecting on port $c failed: $e")
+                lastError = e
+            }
+        }
+        if (out == null) {
+            fail(attempt, getString(R.string.setup_no_connect, lastError?.message ?: lastError?.javaClass?.simpleName ?: "?"))
             return
         }
         if (!AutoTouch.permitted(this)) {
-            Log.w(TAG, "grant refused: $out")
+            log("grant refused: ${out.trim().take(300)}")
             val xiaomi = out.contains("SecurityException") || out.contains("GRANT_RUNTIME_PERMISSIONS")
-            fail(if (xiaomi) getString(R.string.setup_refused_xiaomi) else getString(R.string.setup_refused, out.trim().take(200)))
+            fail(attempt, if (xiaomi) getString(R.string.setup_refused_xiaomi) else getString(R.string.setup_refused, out.trim().take(200)))
             return
         }
-        Log.i(TAG, "permission given")
+        log("permission given")
+        // Whatever happened meanwhile (even a time-out), the permission is there: say so.
         main.post {
+            attempts++
             working = false
             AutoTouch.turnOn(this, byUser = true)
             if (wirelessWasOff) {
                 // Now allowed: wireless debugging is not needed any more.
                 try {
                     Settings.Global.putInt(contentResolver, ADB_WIFI, 0)
+                    log("wireless debugging switched off again")
                 } catch (e: SecurityException) {
                     // leave it on
                 }
@@ -202,17 +290,24 @@ class SetupService : Service() {
         }
     }
 
-    private fun update(text: String) = main.post { setStatus(text, alert = false) }
+    private fun log(line: String) = SetupLog.add(this, line)
 
-    private fun fail(text: String) = main.post {
+    /** Shows [text] while [attempt] is still the current one. */
+    private fun update(attempt: Int, text: String) = main.post {
+        if (attempt == attempts) setStatus(text, alert = false)
+    }
+
+    private fun fail(attempt: Int, text: String) = main.post {
+        if (attempt != attempts) return@post
         working = false
         ask = Ask.CODE
         setStatus(text, alert = true)
     }
 
-    private fun askFor(what: Ask, text: String, code: String) {
-        Log.i(TAG, if (what == Ask.CONNECT_PORT) "asks for the debugging port" else "asks for the pairing port")
+    private fun askFor(attempt: Int, what: Ask, text: String, code: String) {
+        log(if (what == Ask.CONNECT_PORT) "asks for the debugging port" else "asks for the pairing port")
         main.post {
+            if (attempt != attempts) return@post
             working = false
             ask = what
             pendingCode = code
@@ -221,13 +316,21 @@ class SetupService : Service() {
     }
 
     private fun setStatus(text: String, alert: Boolean) {
-        Log.i(TAG, "status: $text")
+        SetupLog.setStatus(this, text)
         status = text
         this.alert = alert
         show()
     }
 
+    /** Updates the notification, at most every [MIN_UPDATE_MS]: Android drops updates that come too fast. */
     private fun show() {
+        main.removeCallbacks(showNow)
+        val wait = lastShown + MIN_UPDATE_MS - SystemClock.uptimeMillis()
+        if (wait > 0) main.postDelayed(showNow, wait) else showNow.run()
+    }
+
+    private val showNow = Runnable {
+        lastShown = SystemClock.uptimeMillis()
         try {
             manager.notify(NOTIFICATION_ID, notification())
         } catch (e: Exception) {
@@ -241,12 +344,13 @@ class SetupService : Service() {
         main.removeCallbacks(idleStop)
         if (::ports.isInitialized) ports.stop()
         if (text != null) {
-            Log.i(TAG, "status: $text")
+            SetupLog.setStatus(this, text)
             stopForeground(STOP_FOREGROUND_DETACH)
             status = text
             alert = true
             show()
         } else {
+            log("setup closed")
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
         stopSelf()
@@ -326,5 +430,7 @@ class SetupService : Service() {
         private const val GRANT = "pm grant %s ${AutoTouch.PERMISSION}"
         private const val IDLE_MS = 15 * 60 * 1000L
         private const val DONE_SHOWN_MS = 10 * 60 * 1000L
+        private const val WORK_LIMIT_MS = 45_000L
+        private const val MIN_UPDATE_MS = 350L
     }
 }

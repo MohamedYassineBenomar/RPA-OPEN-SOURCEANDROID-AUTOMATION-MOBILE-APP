@@ -767,7 +767,7 @@ def wireless_setup():
                 answered.add(kind)
                 log(f"the setup asks for the {kind} port: typing {value}")
                 notification_reply(r"^enter port$", value)
-        if re.search(r"status: (That code|Could not|Android refused|The setup failed)", logs):
+        if re.search(r"status: (That code|Could not|Android refused|The setup failed|No answer)", logs):
             break
         time.sleep(1)
     status = [l for l in logs_since(replied, "RpaSetup:V").splitlines() if l.strip()]
@@ -781,6 +781,28 @@ def wireless_setup():
           sh("settings get global adb_wifi_enabled").strip())
     check("the setup notification says it is done",
           wait_for(lambda: "Done" in logs_since(replied, "RpaSetup:V"), 5), " / ".join(status)[-300:])
+
+    # On a phone without a computer, the setup log on the main screen is the way to see what happened.
+    sh("cmd statusbar collapse")
+    log_button = main_find("autoTouchSetupLogButton")
+    if check("the main screen offers the setup log", log_button is not None):
+        tap(*log_button[1])
+        xml = ""
+        for _ in range(6):
+            time.sleep(1)
+            xml = ui_dump()
+            if "permission given" in xml:
+                break
+        text = html.unescape(xml)
+        ok = all(w in text for w in ("pairing on port", "paired", "permission given"))
+        if not ok:
+            ids = re.findall(r'resource-id="([^"]+)"', xml)
+            log(f"setup log window: {focus_info()} | ids {ids[:20]} | texts {[t[:80] for t in re.findall(r'text=\"([^\"]+)\"', xml)][:20]}")
+            thumbnail(screenshot("17-setup-log"), "setup-log", width=300, force=True)
+        else:
+            screenshot("17-setup-log")
+        check("the setup log tells each step", ok, text[-300:] if ok else "")
+        sh("input keyevent KEYCODE_BACK")
 
 
 def main():
