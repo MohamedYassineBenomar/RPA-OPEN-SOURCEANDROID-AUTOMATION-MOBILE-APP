@@ -35,7 +35,7 @@ Open **RPA Console**. The main screen lists what it needs:
 | Permission | Why |
 | --- | --- |
 | **Display over other apps** | Shows the floating icon and console on top of other apps. |
-| **Touch control** (accessibility service) | Performs the taps and swipes your script asks for. It requests gesture access only — it does not read screen content. |
+| **Touch control** (accessibility service) | Performs the taps and swipes your script asks for. It requests gesture access only — it does not read screen content. The one thing it is told is when a window of Android itself opens (never anything about other apps), to notice the ["isn't responding" message](#when-the-app-under-a-script-stops-answering). |
 | **Notifications** (optional) | Shows the "console is running" notification with Stop buttons. |
 
 On Android 13 and later the Touch control switch may be greyed out with *"Restricted setting"*,
@@ -198,6 +198,30 @@ quick series of clicks, not for each one) and comes back 0.4 s after the last. T
 and Back are not blocked. **Touch lock while a script runs** on the main screen turns it off (it is
 on by default).
 
+### When the app under a script stops answering
+
+Android shows a message, "… isn't responding", with **Wait** and a button that closes the app, when
+the app on screen has not answered a touch for 5 seconds (a game that hangs while it loads, for
+example). A script that runs unattended cannot answer it, and a script tap that happens to land on
+the closing button would end the app. So while a script runs, RPA Console:
+
+- notices the message, within a few seconds;
+- holds the script's touches for as long as it is up;
+- presses **Wait** for you, so the app stays open and the script goes on;
+- writes to the Log tab what happened and which touches came before it (the message is about one
+  of them: Android shows it 5 seconds or more after the touch that got no answer), for example
+  `The script's touches before it: tap at (700, 2102) 5.6 s earlier.`
+
+**When the app under a script stops answering** on the main screen turns the pressing off (it is on
+by default): the message then stays until you answer it, and the script's touches are still held
+meanwhile. Wait is pressed at most 10 times in one run; an app that still does not answer is left
+to you.
+
+The message comes from the app's side: RPA Console cannot make an app answer faster, it only sends
+the touches. If the log shows the same touch each time, give the app more time around that touch in
+the script (a longer wait after the button that starts loading, and no second tap while it loads).
+The message is recognised in English and in other languages written in Latin letters.
+
 ### Screen recording
 
 On the main screen, **Screen recording** can record the screen automatically into a video, saved
@@ -249,6 +273,8 @@ updates in a loop is redrawn only when it actually changes.
 - **The console closed by itself** — Android ended the screen sharing (for example when the phone
   was locked, on Android 15 and later, or when sharing was stopped from the status bar). Press
   Start console again. The recording indicator in the status bar is normal while the console runs.
+- **Android says the app "isn't responding" while a script runs** — see
+  [When the app under a script stops answering](#when-the-app-under-a-script-stops-answering).
 - **A script reads wrong colours** — something is covering that part of the screen: the floating
   icon, the console, or a label the script drew itself.
 

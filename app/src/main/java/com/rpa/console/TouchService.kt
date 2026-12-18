@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -17,8 +18,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Performs the taps and swipes scripts ask for. This is the only thing the accessibility service
- * is used for: it requests no window content and listens to no events.
+ * Performs the taps and swipes scripts ask for. It requests no window content, and of all events
+ * it is told only when one of Android's own windows opens (never anything about other apps): that
+ * is how the "isn't responding" message is noticed while a script runs (see [NotRespondingWatch]).
  */
 class TouchService : AccessibilityService() {
     override fun onServiceConnected() {
@@ -27,7 +29,14 @@ class TouchService : AccessibilityService() {
         changed(stopped = false)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Only windows of Android itself are reported (touch_service.xml). What they show is not
+        // looked at here: this is just the moment to check the screen for the message.
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val listener = onSystemWindow ?: return
+        Log.i(TAG, "system window: ${event.packageName}/${event.className}")
+        listener.run()
+    }
 
     override fun onInterrupt() {}
 
@@ -82,6 +91,12 @@ class TouchService : AccessibilityService() {
         @Volatile
         var instance: TouchService? = null
             private set
+
+        /** Runs (on the main thread) when one of Android's own windows opens; set while a script runs. */
+        @Volatile
+        var onSystemWindow: Runnable? = null
+
+        private const val TAG = "RpaTouch"
 
         /** True when scripts can click and swipe right now: Android is running the service. */
         val isWorking: Boolean get() = instance != null

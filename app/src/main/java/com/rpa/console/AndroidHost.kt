@@ -38,6 +38,8 @@ class AndroidHost(
      * scripts written there count loop iterations as time, so matching it keeps their timing.
      */
     private val captureMs: Long,
+    /** Holds touches while Android's "isn't responding" message is up, and notes each touch. */
+    private val watch: NotRespondingWatch?,
     private val logSink: (String) -> Unit,
 ) : ScriptHost {
     private val main = Handler(Looper.getMainLooper())
@@ -86,7 +88,13 @@ class AndroidHost(
     private fun clampY(y: Int): Float = y.coerceIn(0, Math.max(0, capturer.height - 1)).toFloat()
 
     /** Sends a touch along [path], which starts at ([x], [y]). */
-    private fun send(path: Path, durationMs: Long, x: Int, y: Int) {
+    private fun send(path: Path, durationMs: Long, x: Int, y: Int, swipe: Boolean) {
+        // Not onto Android's "isn't responding" message: one of its buttons closes the app.
+        try {
+            watch?.awaitClear()
+        } catch (e: InterruptedException) {
+            throw StopSignal()
+        }
         val service = touch()
         val underIcon = icon.covers(x, y)
         // The touch lock catches every touch, the script's too: it steps aside for the script's touches.
@@ -110,6 +118,7 @@ class AndroidHost(
                 stepped = true
             }
             val sentAt = SystemClock.uptimeMillis()
+            watch?.touched(x, y, swipe)
             var ok = service.perform(path, durationMs)
             if (locked && stepped && caughtByLock(x, y, sentAt)) {
                 // Android had not moved the lock aside in time and it caught the touch: send it again.
@@ -137,7 +146,7 @@ class AndroidHost(
         val path = Path()
         path.moveTo(px, py)
         path.lineTo(px, py)
-        send(path, holdMs, px.toInt(), py.toInt())
+        send(path, holdMs, px.toInt(), py.toInt(), swipe = false)
     }
 
     override fun swipe(xs: IntArray, ys: IntArray, count: Int, durationMs: Long) {
@@ -147,7 +156,7 @@ class AndroidHost(
         for (i in 1 until count) path.lineTo(clampX(xs[i]), clampY(ys[i]))
         if (count == 1) path.lineTo(clampX(xs[0]), clampY(ys[0]))
         // A swipe is caught by whatever window is under its first point.
-        send(path, durationMs, clampX(xs[0]).toInt(), clampY(ys[0]).toInt())
+        send(path, durationMs, clampX(xs[0]).toInt(), clampY(ys[0]).toInt(), swipe = count > 1)
     }
 
     /** True when the touch lock caught a touch at ([x], [y]) since [since]: the script's own. */

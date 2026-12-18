@@ -1,6 +1,7 @@
 package com.rpa.console
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.hardware.HardwareBuffer
@@ -249,6 +250,53 @@ class ScreenCapturer(
             refresh()
             val img = latest ?: return null
             return use(img)
+        }
+    }
+
+    /**
+     * Tells two frames apart: the time stamp of the newest frame, or 0 when there is none. It stays
+     * the same for as long as nothing on the screen changes.
+     */
+    fun frameStamp(): Long {
+        synchronized(lock) {
+            if (released) return 0
+            refresh()
+            return latest?.timestamp ?: 0
+        }
+    }
+
+    /**
+     * A copy of the live screen as a picture of its own (never the Cache.screen() snapshot), or null
+     * when there is no frame. The caller recycles it.
+     */
+    fun snapshot(): Bitmap? {
+        synchronized(lock) {
+            if (released) return null
+            refresh()
+            val img = latest ?: return null
+            return try {
+                val plane = img.planes[0]
+                val stride = plane.rowStride / plane.pixelStride
+                val src = plane.buffer.duplicate()
+                src.rewind()
+                // Rows can be padded; the last one may stop at the last pixel.
+                val padded = Bitmap.createBitmap(stride, img.height, Bitmap.Config.ARGB_8888)
+                if (src.remaining() >= padded.byteCount) {
+                    padded.copyPixelsFromBuffer(src)
+                } else {
+                    val whole = ByteBuffer.allocate(padded.byteCount)
+                    whole.put(src)
+                    whole.rewind()
+                    padded.copyPixelsFromBuffer(whole)
+                }
+                if (stride == img.width) padded else Bitmap.createBitmap(padded, 0, 0, img.width, img.height).also { padded.recycle() }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not copy the frame", e)
+                null
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "no memory to copy the frame")
+                null
+            }
         }
     }
 

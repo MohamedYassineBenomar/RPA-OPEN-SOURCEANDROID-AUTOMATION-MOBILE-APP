@@ -805,6 +805,99 @@ def wireless_setup():
         sh("input keyevent KEYCODE_BACK")
 
 
+STUCK_SCRIPT = (
+    'print("STUCK-START");wait(6000);'
+    'var k=0;while(k<120){click(Point(540,1300),CParam(1,60,0,1200));k=k+1;print("STUCK-TAP"+k);}'
+    'print("STUCK-END");'
+)
+TARGET = "com.android.settings"
+
+
+def as_root(cmd):
+    """Runs a shell command as root (the emulator images allow it)."""
+    return sh("su 0 sh -c " + shlex.quote(cmd))
+
+
+def stuck_message_showing():
+    """True while Android's "isn't responding" message for the frozen app is on screen."""
+    return bool(re.search(r"Window\{[^}]*Application Not Responding[^}]*\}", sh("dumpsys window windows")))
+
+
+def not_responding(con, bubble):
+    """An app that stops answering touches under a running script: Android's message is noticed,
+    the script's touches are held, Wait is pressed, and the log says which touch was not answered."""
+    if "uid=0" not in sh("su 0 id"):
+        check("the emulator gives a root shell (to freeze an app)", False, sh("su 0 id").strip()[:200])
+        return
+    sh("settings put global hide_error_dialogs 0")
+    if not check("script shared for the app that stops answering", share_script(STUCK_SCRIPT)):
+        return
+    sh(f"am force-stop {TARGET}")
+    sh("am start -W -a android.settings.SETTINGS")
+    wait_for(lambda: TARGET in focus_info(), 10)
+    time.sleep(2)
+    pid = ""
+    try:
+        press_run(con, bubble)
+        out = wait_log("STUCK-START", 20)
+        if not check("the script runs over the Settings app", "STUCK-START" in out and TARGET in focus_info(),
+                     out[-200:] + " | " + focus_info()):
+            return
+        pid = sh(f"pidof {TARGET}").split()[0] if sh(f"pidof {TARGET}").split() else ""
+        as_root(f"kill -STOP {pid}")
+        state = sh(f"cat /proc/{pid}/stat").split(") ")[-1][:1] if pid else "?"
+        if not check("the Settings app is frozen", state == "T", f"pid {pid}, state {state}"):
+            return
+        # Android gives the app 5 seconds to answer the script's tap, then collects its state.
+        seen = wait_for(lambda: "is not answering" in script_log() or stuck_message_showing(), 150, every=1)
+        showed = stuck_message_showing() or "is not answering" in script_log()
+        if not check("Android says the frozen app is not responding", bool(seen) and showed,
+                     sh("dumpsys window windows | grep -i 'not responding'")[-300:]):
+            thumbnail(screenshot("14-no-anr"), "no-anr", width=300, force=True)
+            return
+        noticed = wait_for(lambda: "is not answering" in script_log(), 30, every=0.5)
+        out = script_log()
+        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I", "RpaTouch:I")
+        if not noticed:
+            thumbnail(screenshot("14-not-noticed"), "not-noticed", width=300, force=True)
+        check("the console's log says the app is not answering", bool(noticed), out[-300:] + " | " + watch[-600:])
+        m = re.search(r"touches before it: tap at \((\d+), (\d+)\) ([\d.]+) s earlier", out)
+        check("the log names the script's touches before the message", bool(m) and m.group(1, 2) == ("540", "1300"),
+              out[-300:])
+        pressed = wait_for(lambda: "Pressed Wait" in script_log(), 20, every=0.5)
+        if not pressed:
+            thumbnail(screenshot("14-not-pressed"), "not-pressed", width=300, force=True)
+        check("Wait is pressed on the message", bool(pressed),
+              script_log()[-300:] + " | " + adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I")[-600:])
+        went = wait_for(lambda: not stuck_message_showing(), 15, every=0.5)
+        check("the message goes away", bool(went), sh("dumpsys window windows | grep -i 'not responding'")[-300:])
+        check("the frozen app was not closed", pid in sh(f"pidof {TARGET}").split(), sh(f"pidof {TARGET}"))
+        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I", "RpaTouch:I")
+        log("how the message was noticed: " + " | ".join(l for l in watch.splitlines() if "reading the screen" in l or "system window" in l)[-700:])
+        check("the script's touches were held while the message was up",
+              "a script touch waits for the message to go" in watch, watch[-600:])
+        as_root(f"kill -CONT {pid}")
+        pid = ""
+        gone = wait_for(lambda: "The message has gone" in script_log(), 20, every=0.5)
+        check("the log says the message has gone", bool(gone), script_log()[-300:])
+        before = len(re.findall(r"STUCK-TAP", script_log()))
+        time.sleep(4)
+        check("the script taps again afterwards", len(re.findall(r"STUCK-TAP", script_log())) > before, script_log()[-200:])
+        screenshot("14-after-wait")
+    finally:
+        if pid:
+            as_root(f"kill -CONT {pid}")
+        icon = find_bubble()
+        if icon and "■" not in script_log() and "✓" not in script_log():
+            bx, by = centre(icon)
+            sh(f"input swipe {bx} {by} {bx} {by} 1300")
+            wait_for(lambda: "■" in script_log(), 10)
+        check("the script stops when asked", "■" in script_log() or "✓" in script_log(), script_log()[-200:])
+        sh(f"am force-stop {TARGET}")
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
+
+
 def main():
     apk = sys.argv[1]
     os.makedirs(OUT, exist_ok=True)
@@ -1315,6 +1408,9 @@ def main():
                 time.sleep(1.5)
         close_console(bubble)
 
+    # --- an app that stops answering under a running script ------------------------------------------
+    not_responding(con, bubble)
+
     # --- with the one-time permission, Touch control switches itself back on -------------------------
     sh(f"pm grant {PKG} {WRITE_SECURE}")
     granted = sh(f"dumpsys package {PKG} | grep -i 'WRITE_SECURE_SETTINGS'").strip()
@@ -1371,7 +1467,8 @@ if __name__ == "__main__":
         try:
             print("----- app log -----")
             print(adb("logcat", "-d", "-v", "time", "-s", "RpaScript:V", "RpaConsole:V", "RpaCapture:V",
-                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V", "AndroidRuntime:E")[-6000:])
+                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V",
+                      "RpaWatch:V", "RpaTouch:V", "AndroidRuntime:E")[-6000:])
         except Exception:
             pass
     if FAILURES:
