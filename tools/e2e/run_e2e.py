@@ -371,7 +371,10 @@ def main_find(rid):
 
 
 def focus_info():
-    return " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines())
+    dump = sh("dumpsys window")
+    # Not what the window manager keeps of the last "not responding" case: the focus of that moment.
+    dump = re.sub(r"WINDOW MANAGER LAST ANR.*?(?=\nWINDOW MANAGER )", "", dump, flags=re.S)
+    return " | ".join(l.strip() for l in dump.splitlines() if re.search(r"mCurrentFocus|mFocusedApp", l))
 
 
 def share_script(text):

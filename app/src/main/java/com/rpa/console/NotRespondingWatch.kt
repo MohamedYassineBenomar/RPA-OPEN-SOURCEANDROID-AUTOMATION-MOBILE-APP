@@ -165,16 +165,22 @@ class NotRespondingWatch(
     }
 
     /**
-     * The script's touches in the half minute before [now], newest first: the message is about one
-     * of them (Android shows it 5 seconds or more after the touch that got no answer).
+     * The script's touches in the half minute before [seenAt], when the picture with the message
+     * was taken, newest first: the message is about one of them (Android shows it 5 seconds or
+     * more after the touch that got no answer). Touches sent while that picture was being read are
+     * not among them.
      */
-    private fun touchesBefore(now: Long): String {
+    private fun touchesBefore(seenAt: Long): String {
         val parts = ArrayList<String>()
         synchronized(touches) {
             var n = touchCount - 1
             while (n >= 0 && n > touchCount - 1 - RECENT && parts.size < TOLD) {
                 val i = n % RECENT
-                val age = now - touches[i]
+                val age = seenAt - touches[i]
+                if (age < 0) {
+                    n--
+                    continue
+                }
                 if (age > RECENT_MS) break
                 parts.add(
                     app.getString(
@@ -278,6 +284,8 @@ class NotRespondingWatch(
                 if (left <= 0) break
                 lock.wait(left)
             }
+            // Not read in time (the phone is busy): a reading that has not begun is not needed later.
+            if (answers == before) handler.removeCallbacks(beforeTouch)
         }
     }
 
@@ -445,7 +453,7 @@ class NotRespondingWatch(
         const val COLUMNS = 6
 
         /** A script touch waits at most this long to hear whether a screen that went dim shows the message. */
-        const val LOOK_WAIT_MS = 1500L
+        const val LOOK_WAIT_MS = 5000L
 
         /** A screen that is going dim is looked at again this often, for at most this long, until it has settled. */
         const val SETTLE_STEP_MS = 100L
@@ -453,7 +461,7 @@ class NotRespondingWatch(
 
         /** The log names the script's touches of this long before the message: at most [TOLD] of the last [RECENT]. */
         const val RECENT_MS = 30_000L
-        const val RECENT = 8
+        const val RECENT = 12
         const val TOLD = 4
 
         const val ENGLISH_PHRASE = "isntresponding"
