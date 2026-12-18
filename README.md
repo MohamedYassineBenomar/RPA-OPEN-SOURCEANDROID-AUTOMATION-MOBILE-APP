@@ -205,8 +205,10 @@ the app on screen has not answered a touch for 5 seconds (a game that hangs whil
 example). A script that runs unattended cannot answer it, and a script tap that happens to land on
 the closing button would end the app. So while a script runs, RPA Console:
 
-- notices the message, within a few seconds (it reads the screen picture when the screen stands
-  still, and every 10 seconds for a while after a touch);
+- notices the message: right before each touch of the script it checks whether the screen has
+  just gone dim all over, as it does behind that message, and then reads the screen picture
+  first; it also reads it when the screen stands still, and every 10 seconds for a while after a
+  touch;
 - holds the script's touches for as long as it is up;
 - presses **Wait** for you, so the app stays open and the script goes on;
 - writes to the Log tab what happened and which touches came before it (the message is about one

@@ -133,6 +133,66 @@ class StuckMessageTest {
     }
 
     @Test
+    fun aPictureBesideWaitReadAsALetter() {
+        val title = line("Settings isn't responding", 150, 1000, 700, 60)
+        // the clock beside "Wait" read as a letter of its own word, or run into it
+        assertNotNull(find(title, line("O Wait", 150, 1250, 200, 50)))
+        assertNotNull(find(title, line("OWait", 150, 1250, 200, 50)))
+        assertNotNull(find(title, line("(Wait", 150, 1250, 200, 50)))
+        // but not more than that before it
+        assertNull(find(title, Text("Pleasewait", 150, 1250, 300, 50)))
+    }
+
+    /** A screen of a hundred points, from dark to light. */
+    private fun picture() = IntArray(100) { 60 + it * 19 / 10 }
+
+    private fun veiled(p: IntArray, percent: Int) = IntArray(p.size) { p[it] * percent / 100 }
+
+    @Test
+    fun aScreenThatGoesDimAllOver() {
+        val before = picture()
+        // everything behind the message is darker by the same share; the message itself (a fifth
+        // of the screen) is white
+        val now = veiled(before, 69).also { for (i in 80 until 100) it[i] = 250 }
+        assertEquals(true, StuckMessage.dimmed(before, now, 100))
+        // a slight veil is enough
+        assertEquals(true, StuckMessage.dimmed(before, veiled(before, 88), 100))
+        // and the app under it may still move a little
+        val moving = veiled(before, 70).also { for (i in 0 until 15) it[i] = 255 - it[i] }
+        assertEquals(true, StuckMessage.dimmed(before, moving, 100))
+    }
+
+    @Test
+    fun aScreenThatDoesNotGoDim() {
+        val before = picture()
+        assertEquals(false, StuckMessage.dimmed(before, before, 100))
+        // lighter
+        assertEquals(false, StuckMessage.dimmed(before, veiled(before, 115), 100))
+        // only a part of it is darker (a window of the app's own)
+        assertEquals(false, StuckMessage.dimmed(before, veiled(before, 60).also { for (i in 40 until 100) it[i] = before[i] }, 100))
+        // hardly darker
+        assertEquals(false, StuckMessage.dimmed(before, veiled(before, 95), 100))
+    }
+
+    @Test
+    fun anotherPictureThatHappensToBeDarkerIsNotAVeil() {
+        val before = picture()
+        // darker everywhere, but by a different share in each place
+        val other = IntArray(100) { before[it] * (10 + (it * 37) % 80) / 100 }
+        assertEquals(false, StuckMessage.dimmed(before, other, 100))
+    }
+
+    @Test
+    fun aDarkScreenCannotShowIt() {
+        // nearly all of it was black already: nothing can be told
+        val before = IntArray(100) { if (it < 10) 200 else 5 }
+        assertEquals(false, StuckMessage.dimmed(before, veiled(before, 60), 100))
+        // a dark screen with enough light points on it can
+        val some = IntArray(100) { if (it < 30) 200 else 5 }
+        assertEquals(true, StuckMessage.dimmed(some, veiled(some, 65), 100))
+    }
+
+    @Test
     fun shortPhrasesAreIgnored() {
         assertNull(StuckMessage.find(
             listOf(line("no", 10, 10, 40, 40)), listOf(line("no", 10, 10, 40, 40), line("Wait", 10, 100, 80, 40)),

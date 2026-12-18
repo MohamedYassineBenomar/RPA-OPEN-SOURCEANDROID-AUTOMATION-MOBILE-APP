@@ -16,17 +16,17 @@ import java.util.Locale
  * Android shows that message when the app on screen has not answered a touch for five seconds. It
  * offers Wait and a button that closes the app. A script that runs unattended cannot answer it, and
  * a script tap that lands on the closing button ends the app. So for as long as a script runs:
- *  - the message is noticed, by reading the screen's picture when it stands still and now and
- *    then after a touch;
+ *  - the message is noticed, by reading the screen's picture: right before a script's touch when
+ *    the screen has just gone dim all over (Android darkens everything behind the message), when
+ *    the screen stands still, and now and then after a touch;
  *  - the script's touches are held while the message is up;
  *  - Wait is pressed, when that is switched on;
  *  - the log says which touch the app did not answer.
  *
  * Nothing here looks into or talks to the app under the script, and the touch service is not asked
  * for anything new: the message is found in the screen's picture, which the script reads anyway.
- * (Having Android report its own windows to the touch service would notice it sooner, but on
- * Android 10 that changes which window Android takes for the active one for other accessibility
- * tools.)
+ * (Having Android report its own windows to the touch service would notice it too, but that
+ * changes which window Android takes for the active one for other accessibility tools.)
  */
 class NotRespondingWatch(
     context: Context,
@@ -59,6 +59,19 @@ class NotRespondingWatch(
     private var presses = 0
     private var gaveUp = false
     private var toldNoButton = false
+
+    // How light the screen was at a few points before the script's last touch. Only on the script's thread.
+    private val gridXs = IntArray(POINTS)
+    private val gridYs = IntArray(POINTS)
+    private var gridW = 0
+    private var gridH = 0
+    private var lightBefore = IntArray(POINTS)
+    private var lightNow = IntArray(POINTS)
+    private var haveLight = false
+    private var lookAgain = false
+
+    /** Counts the times the screen was read for a waiting touch. Guarded by [lock]. */
+    private var answers = 0
 
     // The script's latest touches, in a ring: written by the script thread, read here. Guarded by [touches].
     private val touches = LongArray(RECENT)
@@ -117,6 +130,22 @@ class NotRespondingWatch(
     /** Shortly after Wait was pressed: has the message gone? */
     private val afterPress = Runnable { if (isRunning()) look("after pressing Wait") }
 
+    /** A script's touch is waiting to hear whether the message has come up. */
+    private val beforeTouch = Runnable {
+        if (!isRunning()) return@Runnable
+        // The script waits for this: not at the leisurely pace of the rest.
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+        try {
+            look("the screen went dim before a touch")
+        } finally {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            synchronized(lock) {
+                answers++
+                lock.notifyAll()
+            }
+        }
+    }
+
     private fun isRunning(): Boolean = synchronized(lock) { running }
 
     private fun isShowing(): Boolean = synchronized(lock) { showing }
@@ -166,6 +195,10 @@ class NotRespondingWatch(
      */
     @Throws(InterruptedException::class)
     fun awaitClear() {
+        if (!isShowing() && wentDim()) {
+            settle()
+            lookNow()
+        }
         synchronized(lock) {
             if (!showing || !running) return
             Log.i(TAG, "a script touch waits for the message to go")
@@ -174,6 +207,76 @@ class NotRespondingWatch(
                 val left = until - SystemClock.uptimeMillis()
                 if (left <= 0) break
                 lock.wait(Math.min(left, 250L))
+            }
+        }
+    }
+
+    /**
+     * Has the screen gone dim all over since the script's last touch? Then the message may have come
+     * up in between, and the screen is read before this touch goes out. A dim screen that was not
+     * the message is read once more at the next touch: the message may still have been fading in.
+     * Costs a few dozen pixel reads per touch. Script thread.
+     */
+    private fun wentDim(): Boolean {
+        val w = capturer.width
+        val h = capturer.height
+        if (w <= 0 || h <= 0) return false
+        if (w != gridW || h != gridH) {
+            gridW = w
+            gridH = h
+            haveLight = false
+            for (i in 0 until POINTS) {
+                gridXs[i] = (w.toLong() * (2 * (i % COLUMNS) + 1) / (2 * COLUMNS)).toInt()
+                gridYs[i] = (h.toLong() * (2 * (i / COLUMNS) + 1) / (2 * (POINTS / COLUMNS))).toInt()
+            }
+        }
+        if (!capturer.lightAt(gridXs, gridYs, POINTS, lightNow)) return false
+        val dim = haveLight && StuckMessage.dimmed(lightBefore, lightNow, POINTS)
+        val again = lookAgain
+        lookAgain = dim
+        val t = lightBefore
+        lightBefore = lightNow
+        lightNow = t
+        haveLight = true
+        return dim || again
+    }
+
+    /**
+     * The screen has just gone dim and may still be getting darker (the message fades in): waits
+     * until it no longer does, so that what is read next is the finished picture. Script thread.
+     */
+    @Throws(InterruptedException::class)
+    private fun settle() {
+        val until = SystemClock.uptimeMillis() + SETTLE_MAX_MS
+        while (SystemClock.uptimeMillis() < until) {
+            Thread.sleep(SETTLE_STEP_MS)
+            if (!capturer.lightAt(gridXs, gridYs, POINTS, lightNow)) return
+            var was = 0
+            var now = 0
+            for (i in 0 until POINTS) {
+                was += lightBefore[i]
+                now += lightNow[i]
+            }
+            val t = lightBefore
+            lightBefore = lightNow
+            lightNow = t
+            // Still clearly darker than a moment ago?
+            if (now * 100 >= was * 98) return
+        }
+    }
+
+    /** Has the screen read now, and waits a moment for the answer. Script thread. */
+    @Throws(InterruptedException::class)
+    private fun lookNow() {
+        synchronized(lock) {
+            if (!running) return
+            val before = answers
+            handler.post(beforeTouch)
+            val until = SystemClock.uptimeMillis() + LOOK_WAIT_MS
+            while (running && answers == before) {
+                val left = until - SystemClock.uptimeMillis()
+                if (left <= 0) break
+                lock.wait(left)
             }
         }
     }
@@ -221,10 +324,10 @@ class NotRespondingWatch(
         } catch (e: RuntimeException) {
             Log.w(TAG, "could not read the screen", e)
             null
-        } finally {
-            shot.recycle()
         }
+        // A reading that did not come back may still be at work on the picture: then it is left alone.
         if (read == null) return
+        shot.recycle()
         val blocks = ArrayList<StuckMessage.Text>(read.size)
         val lines = ArrayList<StuckMessage.Text>()
         for (b in read) {
@@ -234,6 +337,11 @@ class NotRespondingWatch(
             }
         }
         val found = StuckMessage.find(blocks, lines, phrases, waits, screenH)
+        // For finding out why a message was not recognised (off unless asked for with
+        // "adb shell setprop log.tag.RpaWatch DEBUG"): what was read from the screen.
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            Log.d(TAG, (if (found == null) "no message in: " else "message in: ") + lines.joinToString(" / ") { it.text }.take(1500))
+        }
         if (found == null) {
             if (isShowing()) gone()
             return
@@ -331,6 +439,17 @@ class NotRespondingWatch(
 
         /** A script touch waits at most this long for the message to go. */
         const val HOLD_MAX_MS = 180_000L
+
+        /** How light the screen is, is looked at in this many points ([COLUMNS] to a row) before a touch. */
+        const val POINTS = 96
+        const val COLUMNS = 6
+
+        /** A script touch waits at most this long to hear whether a screen that went dim shows the message. */
+        const val LOOK_WAIT_MS = 1500L
+
+        /** A screen that is going dim is looked at again this often, for at most this long, until it has settled. */
+        const val SETTLE_STEP_MS = 100L
+        const val SETTLE_MAX_MS = 600L
 
         /** The log names the script's touches of this long before the message: at most [TOLD] of the last [RECENT]. */
         const val RECENT_MS = 30_000L

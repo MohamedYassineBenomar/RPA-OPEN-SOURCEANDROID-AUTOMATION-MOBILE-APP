@@ -53,7 +53,10 @@ object StuckMessage {
         return Found(b.x + b.w / 2, b.y + b.h / 2)
     }
 
-    /** The Wait button in [line]: the whole line, or one of its two or three words ("Wait   OK"). */
+    /**
+     * The Wait button in [line]: the whole line, or one of its two or three words ("Wait   OK"). A
+     * small picture beside the label can be read as a letter or two before it ("O Wait", "OWait").
+     */
     private fun waitIn(line: Text, waits: Collection<String>): Text? {
         val whole = letters(line.text)
         if (whole.isEmpty()) return null
@@ -61,7 +64,45 @@ object StuckMessage {
         if (line.words.size in 2..3) {
             for (w in line.words) if (letters(w.text) in waits) return w
         }
+        for (label in waits) {
+            if (label.length >= MIN_LABEL && whole.endsWith(label) && whole.length - label.length <= MAX_STRAY) return line
+        }
         return null
+    }
+
+    /**
+     * Has the screen gone dim all over, as under a veil? Android darkens everything behind the
+     * message, so a screen that is suddenly darker by the same share nearly everywhere is worth
+     * reading at once (a change of picture darkens each place differently). [before] and [now] say
+     * how light the screen is (0 to 255) at the same [count] points, then and now. Points that were
+     * dark already cannot show it and are left out; the message itself covers some of the others.
+     */
+    fun dimmed(before: IntArray, now: IntArray, count: Int): Boolean {
+        var lit = 0
+        var darker = 0
+        for (i in 0 until count) {
+            val b = before[i]
+            if (b < MIN_LIGHT) continue
+            lit++
+            if (now[i] * 100 <= b * DIM_TO_PERCENT) darker++
+        }
+        if (lit * MIN_LIT_PARTS < count || darker * 100 < lit * DIM_SHARE_PERCENT) return false
+        // By the same share: how many of the points fall within one band of shares.
+        val shares = IntArray(DIM_TO_PERCENT + 1)
+        for (i in 0 until count) {
+            val b = before[i]
+            if (b < MIN_LIGHT) continue
+            val share = now[i] * 100 / b
+            if (share <= DIM_TO_PERCENT) shares[share]++
+        }
+        var inBand = 0
+        for (s in 0 until BAND) inBand += shares[s]
+        var best = inBand
+        for (s in BAND..DIM_TO_PERCENT) {
+            inBand += shares[s] - shares[s - BAND]
+            if (inBand > best) best = inBand
+        }
+        return best * 100 >= lit * DIM_SHARE_PERCENT
     }
 
     private val PLACEHOLDER = Regex("""%(\d+\$)?[sd]""")
@@ -71,4 +112,22 @@ object StuckMessage {
 
     /** The button is at most this share of the screen's height below the title. */
     private const val MAX_BELOW = 0.45
+
+    /** A label this long or longer may have up to [MAX_STRAY] stray letters read before it. */
+    private const val MIN_LABEL = 4
+    private const val MAX_STRAY = 2
+
+    /** Only a point at least this light (of 255) can show that the screen went dim. */
+    private const val MIN_LIGHT = 40
+
+    /** At least one point in this many has to be light enough, or nothing can be told. */
+    private const val MIN_LIT_PARTS = 5
+
+    /**
+     * Dim: this share of the light points is now at most [DIM_TO_PERCENT] % as light as before, and
+     * as many of them lost the same share of their light, to within [BAND] points of a hundred.
+     */
+    private const val DIM_SHARE_PERCENT = 60
+    private const val DIM_TO_PERCENT = 90
+    private const val BAND = 18
 }
