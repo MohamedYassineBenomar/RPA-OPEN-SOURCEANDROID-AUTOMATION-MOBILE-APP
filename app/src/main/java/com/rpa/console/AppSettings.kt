@@ -41,6 +41,16 @@ object AppSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_TOUCH_LOCK, on).apply()
     }
 
+    // While a script runs, Wait is pressed on Android's "isn't responding" message (see NotRespondingWatch).
+    private const val KEY_PRESS_WAIT = "press_wait"
+
+    fun pressWait(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_PRESS_WAIT, true)
+
+    fun setPressWait(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_PRESS_WAIT, on).apply()
+    }
+
     // Touch control is switched back on by itself when Android switches it off (see AutoTouch).
     private const val KEY_AUTO_TOUCH = "auto_touch"
 

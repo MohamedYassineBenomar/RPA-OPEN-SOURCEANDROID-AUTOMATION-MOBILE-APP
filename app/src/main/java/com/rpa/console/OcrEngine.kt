@@ -86,9 +86,12 @@ class OcrEngine {
             Log.w(TAG, "text recognition failed", e.cause)
             return null
         } catch (e: TimeoutException) {
+            // The recogniser may still be working on the picture: it is left to the garbage collector.
             Log.w(TAG, "text recognition timed out")
             return null
         }
+        // The resized copy is not needed any more (boxes are scaled back with sx and sy).
+        if (input !== bitmap) input.recycle()
 
         fun box(r: Rect?): IntArray {
             if (r == null) return intArrayOf(left, top, bitmap.width, bitmap.height)

@@ -1,6 +1,7 @@
 package com.rpa.console
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.hardware.HardwareBuffer
@@ -249,6 +250,90 @@ class ScreenCapturer(
             refresh()
             val img = latest ?: return null
             return use(img)
+        }
+    }
+
+    /**
+     * Tells two frames apart: the time stamp of the newest frame, or 0 when there is none. It stays
+     * the same for as long as nothing on the screen changes.
+     */
+    fun frameStamp(): Long {
+        synchronized(lock) {
+            if (released) return 0
+            refresh()
+            return latest?.timestamp ?: 0
+        }
+    }
+
+    /**
+     * How light the live screen is at [count] points (never the Cache.screen() snapshot): 0 (black)
+     * to 255 (white) into [out]. False when there is no frame.
+     */
+    fun lightAt(xs: IntArray, ys: IntArray, count: Int, out: IntArray): Boolean {
+        synchronized(lock) {
+            if (released) return false
+            refresh()
+            val img = latest ?: return false
+            return try {
+                val plane = img.planes[0]
+                val b = plane.buffer
+                val rs = plane.rowStride
+                val ps = plane.pixelStride
+                val limit = b.limit() - 3
+                for (i in 0 until count) {
+                    val x = xs[i]
+                    val y = ys[i]
+                    val o = y * rs + x * ps
+                    if (x < 0 || y < 0 || x >= img.width || y >= img.height || o >= limit) {
+                        out[i] = 0
+                        continue
+                    }
+                    // Stored as R,G,B,A bytes.
+                    val r = b.get(o).toInt() and 0xFF
+                    val g = b.get(o + 1).toInt() and 0xFF
+                    val bl = b.get(o + 2).toInt() and 0xFF
+                    out[i] = (r * 299 + g * 587 + bl * 114) / 1000
+                }
+                true
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not read the frame", e)
+                false
+            }
+        }
+    }
+
+    /**
+     * A copy of the live screen as a picture of its own (never the Cache.screen() snapshot), or null
+     * when there is no frame. The caller recycles it.
+     */
+    fun snapshot(): Bitmap? {
+        synchronized(lock) {
+            if (released) return null
+            refresh()
+            val img = latest ?: return null
+            return try {
+                val plane = img.planes[0]
+                val stride = plane.rowStride / plane.pixelStride
+                val src = plane.buffer.duplicate()
+                src.rewind()
+                // Rows can be padded; the last one may stop at the last pixel.
+                val padded = Bitmap.createBitmap(stride, img.height, Bitmap.Config.ARGB_8888)
+                if (src.remaining() >= padded.byteCount) {
+                    padded.copyPixelsFromBuffer(src)
+                } else {
+                    val whole = ByteBuffer.allocate(padded.byteCount)
+                    whole.put(src)
+                    whole.rewind()
+                    padded.copyPixelsFromBuffer(whole)
+                }
+                if (stride == img.width) padded else Bitmap.createBitmap(padded, 0, 0, img.width, img.height).also { padded.recycle() }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not copy the frame", e)
+                null
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "no memory to copy the frame")
+                null
+            }
         }
     }
 

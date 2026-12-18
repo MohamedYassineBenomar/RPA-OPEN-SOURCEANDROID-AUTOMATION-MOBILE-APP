@@ -370,8 +370,27 @@ def main_find(rid):
     return None
 
 
+def without_last_anr(dump):
+    """`dumpsys window` without what the window manager keeps of the last "not responding" case: that
+    part repeats the windows and the focus of that moment."""
+    start = dump.find("WINDOW MANAGER LAST ANR")
+    if start < 0:
+        return dump
+    # After "Last ANR continued" it holds the displays' state of that moment under a heading of its
+    # own; the part ends at the heading after that one.
+    cont = dump.find("Last ANR continued", start)
+    inner = dump.find("\nWINDOW MANAGER ", cont) if cont >= 0 else -1
+    end = dump.find("\nWINDOW MANAGER ", (inner if inner >= 0 else start) + 1)
+    # The policy's state is what comes after it.
+    policy = dump.find("\nWINDOW MANAGER POLICY STATE", start)
+    if policy >= 0:
+        end = policy
+    return dump[:start] + (dump[end:] if end >= 0 else "")
+
+
 def focus_info():
-    return " | ".join(l.strip() for l in sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'").splitlines())
+    dump = without_last_anr(sh("dumpsys window"))
+    return " | ".join(l.strip() for l in dump.splitlines() if re.search(r"mCurrentFocus|mFocusedApp", l))
 
 
 def share_script(text):
@@ -803,6 +822,167 @@ def wireless_setup():
             screenshot("17-setup-log")
         check("the setup log tells each step", ok, text[-300:] if ok else "")
         sh("input keyevent KEYCODE_BACK")
+
+
+STUCK_X, STUCK_Y = 1060, 1300
+STUCK_SCRIPT = (
+    'print("STUCK-START");wait(30000);'
+    f'var k=0;while(k<200){{click(Point({STUCK_X},{STUCK_Y}),CParam(1,60,0,1200));k=k+1;print("STUCK-TAP"+k);}}'
+    'print("STUCK-END");'
+)
+TARGET = "com.android.settings"
+
+
+def as_root(cmd):
+    """Runs a shell command as root (the emulator images allow it)."""
+    return sh("su 0 sh -c " + shlex.quote(cmd))
+
+
+def stuck_message_showing():
+    """True while Android's "isn't responding" message for the frozen app is on screen."""
+    return bool(re.search(r"Window\{[^}]*Application Not Responding[^}]*\}", sh("dumpsys window windows")))
+
+
+def tap_console(con, learned, rid):
+    """Taps one of the console's controls where it is now (the console may have been moved since)."""
+    x, y = con.pos[rid]
+    now = find_console()
+    if now and learned:
+        x, y = x + now[0] - learned[0], y + now[1] - learned[1]
+    tap(x, y)
+
+
+def press_keys_at_frozen_app():
+    """Two key presses for the app in front. They wait for it in the background (the command only
+    returns when the app has answered)."""
+    for _ in range(2):
+        sh("input keyevent 59 </dev/null >/dev/null 2>&1 &")
+        time.sleep(1.5)
+
+
+def watch_log():
+    return adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:D")
+
+
+def not_responding(con, bubble, console):
+    """An app that stops answering touches under a running script: Android's message is noticed,
+    the script's touches are held, Wait is pressed, and the log says which touches came before it.
+
+    The app is Settings, frozen with a stop signal. The script is started over the home screen and
+    Settings is opened under it afterwards: Android 12 and later hide other apps' floating windows
+    over Settings, the console and its Run button among them."""
+    if "uid=0" not in sh("su 0 id"):
+        check("the emulator gives a root shell (to freeze an app)", False, sh("su 0 id").strip()[:200])
+        return
+    sdk = int(sh("getprop ro.build.version.sdk").strip() or 0)
+    sh("settings put global hide_error_dialogs 0")
+    sh("setprop log.tag.RpaWatch DEBUG")  # the watch then also logs what it read from the screen
+    if not check("script shared for the app that stops answering", share_script(STUCK_SCRIPT)):
+        return
+    sh(f"am force-stop {TARGET}")
+    pid = ""
+    try:
+        open_console(bubble)
+        time.sleep(1)
+        # ui_dump() suspends the touch service for a moment; let it reconnect before a script needs it.
+        wait_for(touch_service_bound, 15)
+        time.sleep(1.5)
+        adb("logcat", "-c")
+        tap_console(con, console, "btnRun")
+        out = wait_log("STUCK-START", 20)
+        if not check("the script for the app that stops answering runs", "STUCK-START" in out,
+                     out[-200:] + f" | windows {overlay_windows()}"):
+            thumbnail(screenshot("14-no-run"), "no-run", width=300, force=True)
+            return
+        # The script waits 30 seconds before its first touch: time to put the app under it and freeze it.
+        sh("am start -W -a android.settings.SETTINGS")
+        wait_for(lambda: TARGET in focus_info(), 10)
+        time.sleep(1)
+        pids = sh(f"pidof {TARGET}").split()
+        pid = pids[0] if pids else ""
+        if pid:
+            as_root(f"kill -STOP {pid}")
+        state = sh(f"cat /proc/{pid}/stat").split(") ")[-1][:1] if pid else "?"
+        if not check("the Settings app is in front and frozen", state == "T" and TARGET in focus_info(),
+                     f"pid {pid}, state {state} | {focus_info()}"):
+            return
+        check("the script had not touched the screen yet", "STUCK-TAP" not in script_log(), script_log()[-100:])
+        tapped = wait_for(lambda: "STUCK-TAP1" in script_log(), 50, every=0.5)
+        check("the script touches the frozen app", bool(tapped), script_log()[-200:])
+
+        # Android gives the app 5 seconds to answer, then collects its state, then shows the message.
+        def showed():
+            return "is not answering" in script_log() or stuck_message_showing()
+
+        keys = sdk < 30
+        if keys:
+            # Android 10 only says so when a further key or touch has waited 5 seconds for the app,
+            # and the script's next touches do not wait there: the touch lock, which is back in place
+            # by then, gets them.
+            press_keys_at_frozen_app()
+        seen = wait_for(showed, 75 if not keys else 150, every=1)
+        if not seen and not keys:
+            log("no message after the script's touches alone; pressing keys as well")
+            thumbnail(screenshot("14-no-anr-yet"), "no-anr-yet", width=300, force=True)
+            keys = True
+            press_keys_at_frozen_app()
+            seen = wait_for(showed, 90, every=1)
+        if not check("Android says the frozen app is not responding", bool(seen),
+                     sh("dumpsys window windows | grep -i 'not responding'")[-300:]):
+            thumbnail(screenshot("14-no-anr"), "no-anr", width=300, force=True)
+            return
+        log("the message came " + ("after key presses as well" if keys else "from the script's touches alone"))
+        noticed = wait_for(lambda: "is not answering" in script_log(), 30, every=0.5)
+        out = script_log()
+        if not noticed:
+            thumbnail(screenshot("14-not-noticed"), "not-noticed", width=300, force=True)
+        check("the console's log says the app is not answering", bool(noticed), out[-300:] + " | " + watch_log()[-2500:])
+        m = re.search(r"touches before it: tap at \((\d+), (\d+)\) ([\d.]+) s earlier", out)
+        check("the log names the script's touches before the message",
+              bool(m) and m.group(1, 2) == (str(STUCK_X), str(STUCK_Y)), out[-300:])
+        pressed = wait_for(lambda: "Pressed Wait" in script_log(), 20, every=0.5)
+        if not pressed:
+            thumbnail(screenshot("14-not-pressed"), "not-pressed", width=300, force=True)
+        check("Wait is pressed on the message", bool(pressed), script_log()[-300:] + " | " + watch_log()[-2500:])
+        went = wait_for(lambda: not stuck_message_showing(), 15, every=0.5)
+        check("the message goes away", bool(went), sh("dumpsys window windows | grep -i 'not responding'")[-300:])
+        check("the frozen app was not closed", pid in sh(f"pidof {TARGET}").split(), sh(f"pidof {TARGET}"))
+        watch = watch_log()
+        log("how the message was noticed: " + " | ".join(l for l in watch.splitlines() if "reading the screen" in l)[-900:])
+        check("the script's touches were held while the message was up",
+              "a script touch waits for the message to go" in watch, watch[-600:])
+        screenshot("14-after-wait")
+        # The frozen app is closed, not woken: it would act on the touches that are waiting for it.
+        sh(f"am force-stop {TARGET}")
+        pid = ""
+        sh("input keyevent KEYCODE_HOME")
+        gone = wait_for(lambda: "The message has gone" in script_log(), 20, every=0.5)
+        check("the log says the message has gone", bool(gone), script_log()[-300:])
+        before = len(re.findall(r"STUCK-TAP", script_log()))
+        time.sleep(4)
+        check("the script touches again afterwards", len(re.findall(r"STUCK-TAP", script_log())) > before,
+              script_log()[-200:])
+    finally:
+        if pid:
+            as_root(f"kill -CONT {pid}")
+        sh(f"am force-stop {TARGET}")
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
+        if "STUCK-START" in script_log() and "■" not in script_log() and "✓" not in script_log():
+            # With the console's Stop: a short tap (the script's own touches can cut a held icon short).
+            if open_console(bubble):
+                time.sleep(1)
+                tap_console(con, console, "btnStop")
+                wait_for(lambda: "■" in script_log() or "✓" in script_log(), 10)
+            ended = "■" in script_log() or "✓" in script_log()
+            check("the script stops when asked", ended, script_log()[-200:])
+            if not ended:
+                # It ends by itself after its last touch; nothing else can run before that.
+                wait_for(lambda: "✓" in script_log() or "✗" in script_log(), 300, every=2)
+        close_console(bubble)
+        sh("setprop log.tag.RpaWatch INFO")
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1.5)
 
 
 def main():
@@ -1315,6 +1495,9 @@ def main():
                 time.sleep(1.5)
         close_console(bubble)
 
+    # --- an app that stops answering under a running script ------------------------------------------
+    not_responding(con, bubble, console)
+
     # --- with the one-time permission, Touch control switches itself back on -------------------------
     sh(f"pm grant {PKG} {WRITE_SECURE}")
     granted = sh(f"dumpsys package {PKG} | grep -i 'WRITE_SECURE_SETTINGS'").strip()
@@ -1371,7 +1554,8 @@ if __name__ == "__main__":
         try:
             print("----- app log -----")
             print(adb("logcat", "-d", "-v", "time", "-s", "RpaScript:V", "RpaConsole:V", "RpaCapture:V",
-                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V", "AndroidRuntime:E")[-6000:])
+                      "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V",
+                      "RpaWatch:V", "AndroidRuntime:E")[-6000:])
         except Exception:
             pass
     if FAILURES:

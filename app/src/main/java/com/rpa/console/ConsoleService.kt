@@ -46,6 +46,7 @@ class ConsoleService : Service() {
     private var scriptRunningNow = false
 
     private var interp: Interp? = null
+    private var watch: NotRespondingWatch? = null
     private var scriptThread: Thread? = null
     private var stopRequested = false
 
@@ -245,9 +246,13 @@ class ConsoleService : Service() {
 
             override fun lockCaught(x: Int, y: Int, since: Long): Boolean = ui?.lockCaught(x, y, since) ?: false
         }
-        val host = AndroidHost(this, c, o, ocr, icon, AppSettings.captureMs(this)) { line -> emit(line) }
+        val stuck = NotRespondingWatch(this, c, ocr, AppSettings.pressWait(this)) { line -> emit(line) }
+        val host = AndroidHost(this, c, o, ocr, icon, AppSettings.captureMs(this), stuck) { line -> emit(line) }
         val rt = Interp(host)
         interp = rt
+        watch?.stop()
+        watch = stuck
+        stuck.start()
         stopRequested = false
         emit(if (label == null) "▶ Run" else "▶ Run $label")
         Log.i(TAG, "running a script of ${source.length} characters")
@@ -303,6 +308,8 @@ class ConsoleService : Service() {
         if (interp === rt) {
             interp = null
             scriptThread = null
+            watch?.stop()
+            watch = null
         }
         overlays?.removeAll()
         ui?.setBubbleAside(false)
@@ -365,6 +372,8 @@ class ConsoleService : Service() {
         isRunning = false
         if (instance === this) instance = null
         stopScript()
+        watch?.stop()
+        watch = null
         ui?.destroy()
         ui = null
         overlays?.removeAll()

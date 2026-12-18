@@ -39,6 +39,9 @@ class MainActivity : Activity() {
     private lateinit var lockOn: Button
     private lateinit var lockOff: Button
     private lateinit var lockText: TextView
+    private lateinit var waitOn: Button
+    private lateinit var waitOff: Button
+    private lateinit var waitText: TextView
     private lateinit var autoButtons: View
     private lateinit var autoOn: Button
     private lateinit var autoOff: Button
@@ -139,6 +142,17 @@ class MainActivity : Activity() {
         }
         lockOff.setOnClickListener {
             AppSettings.setTouchLock(this, false)
+            refresh()
+        }
+        waitOn = findViewById(R.id.pressWaitOnButton)
+        waitOff = findViewById(R.id.pressWaitOffButton)
+        waitText = findViewById(R.id.pressWaitText)
+        waitOn.setOnClickListener {
+            AppSettings.setPressWait(this, true)
+            refresh()
+        }
+        waitOff.setOnClickListener {
+            AppSettings.setPressWait(this, false)
             refresh()
         }
         autoButtons = findViewById(R.id.autoTouchButtons)
@@ -313,6 +327,10 @@ class MainActivity : Activity() {
         lockOn.setBackgroundResource(if (locked) R.drawable.btn_selected else R.drawable.btn_secondary)
         lockOff.setBackgroundResource(if (locked) R.drawable.btn_secondary else R.drawable.btn_selected)
         lockText.setText(if (locked) R.string.touch_lock_on_text else R.string.touch_lock_off_text)
+        val pressWait = AppSettings.pressWait(this)
+        waitOn.setBackgroundResource(if (pressWait) R.drawable.btn_selected else R.drawable.btn_secondary)
+        waitOff.setBackgroundResource(if (pressWait) R.drawable.btn_secondary else R.drawable.btn_selected)
+        waitText.setText(if (pressWait) R.string.press_wait_on_text else R.string.press_wait_off_text)
 
         val permitted = AutoTouch.permitted(this)
         val auto = AppSettings.autoTouch(this)
