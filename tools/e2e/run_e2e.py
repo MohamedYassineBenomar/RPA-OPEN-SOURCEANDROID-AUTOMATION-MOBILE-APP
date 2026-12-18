@@ -370,10 +370,26 @@ def main_find(rid):
     return None
 
 
+def without_last_anr(dump):
+    """`dumpsys window` without what the window manager keeps of the last "not responding" case: that
+    part repeats the windows and the focus of that moment."""
+    start = dump.find("WINDOW MANAGER LAST ANR")
+    if start < 0:
+        return dump
+    # After "Last ANR continued" it holds the displays' state of that moment under a heading of its
+    # own; the part ends at the heading after that one.
+    cont = dump.find("Last ANR continued", start)
+    inner = dump.find("\nWINDOW MANAGER ", cont) if cont >= 0 else -1
+    end = dump.find("\nWINDOW MANAGER ", (inner if inner >= 0 else start) + 1)
+    # The policy's state is what comes after it.
+    policy = dump.find("\nWINDOW MANAGER POLICY STATE", start)
+    if policy >= 0:
+        end = policy
+    return dump[:start] + (dump[end:] if end >= 0 else "")
+
+
 def focus_info():
-    dump = sh("dumpsys window")
-    # Not what the window manager keeps of the last "not responding" case: the focus of that moment.
-    dump = re.sub(r"WINDOW MANAGER LAST ANR.*?(?=\nWINDOW MANAGER )", "", dump, flags=re.S)
+    dump = without_last_anr(sh("dumpsys window"))
     return " | ".join(l.strip() for l in dump.splitlines() if re.search(r"mCurrentFocus|mFocusedApp", l))
 
 
