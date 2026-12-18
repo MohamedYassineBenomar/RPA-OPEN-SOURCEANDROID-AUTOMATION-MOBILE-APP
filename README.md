@@ -35,7 +35,7 @@ Open **RPA Console**. The main screen lists what it needs:
 | Permission | Why |
 | --- | --- |
 | **Display over other apps** | Shows the floating icon and console on top of other apps. |
-| **Touch control** (accessibility service) | Performs the taps and swipes your script asks for. It requests gesture access only — it does not read screen content. The one thing it is told is when a window of Android itself opens (never anything about other apps), to notice the ["isn't responding" message](#when-the-app-under-a-script-stops-answering). |
+| **Touch control** (accessibility service) | Performs the taps and swipes your script asks for. It requests gesture access only — it does not read screen content. |
 | **Notifications** (optional) | Shows the "console is running" notification with Stop buttons. |
 
 On Android 13 and later the Touch control switch may be greyed out with *"Restricted setting"*,
@@ -205,7 +205,8 @@ the app on screen has not answered a touch for 5 seconds (a game that hangs whil
 example). A script that runs unattended cannot answer it, and a script tap that happens to land on
 the closing button would end the app. So while a script runs, RPA Console:
 
-- notices the message, within a few seconds;
+- notices the message, within a few seconds (it reads the screen picture when the screen stands
+  still, and every 10 seconds for a while after a touch);
 - holds the script's touches for as long as it is up;
 - presses **Wait** for you, so the app stays open and the script goes on;
 - writes to the Log tab what happened and which touches came before it (the message is about one

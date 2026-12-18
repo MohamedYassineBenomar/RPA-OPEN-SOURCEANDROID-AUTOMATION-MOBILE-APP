@@ -857,7 +857,7 @@ def not_responding(con, bubble):
             return
         noticed = wait_for(lambda: "is not answering" in script_log(), 30, every=0.5)
         out = script_log()
-        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I", "RpaTouch:I")
+        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I")
         if not noticed:
             thumbnail(screenshot("14-not-noticed"), "not-noticed", width=300, force=True)
         check("the console's log says the app is not answering", bool(noticed), out[-300:] + " | " + watch[-600:])
@@ -872,8 +872,8 @@ def not_responding(con, bubble):
         went = wait_for(lambda: not stuck_message_showing(), 15, every=0.5)
         check("the message goes away", bool(went), sh("dumpsys window windows | grep -i 'not responding'")[-300:])
         check("the frozen app was not closed", pid in sh(f"pidof {TARGET}").split(), sh(f"pidof {TARGET}"))
-        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I", "RpaTouch:I")
-        log("how the message was noticed: " + " | ".join(l for l in watch.splitlines() if "reading the screen" in l or "system window" in l)[-700:])
+        watch = adb("logcat", "-d", "-v", "raw", "-s", "RpaWatch:I")
+        log("how the message was noticed: " + " | ".join(l for l in watch.splitlines() if "reading the screen" in l)[-700:])
         check("the script's touches were held while the message was up",
               "a script touch waits for the message to go" in watch, watch[-600:])
         as_root(f"kill -CONT {pid}")
@@ -1468,7 +1468,7 @@ if __name__ == "__main__":
             print("----- app log -----")
             print(adb("logcat", "-d", "-v", "time", "-s", "RpaScript:V", "RpaConsole:V", "RpaCapture:V",
                       "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V",
-                      "RpaWatch:V", "RpaTouch:V", "AndroidRuntime:E")[-6000:])
+                      "RpaWatch:V", "AndroidRuntime:E")[-6000:])
         except Exception:
             pass
     if FAILURES:

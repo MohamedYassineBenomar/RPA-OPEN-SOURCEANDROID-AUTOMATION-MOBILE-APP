@@ -16,14 +16,17 @@ import java.util.Locale
  * Android shows that message when the app on screen has not answered a touch for five seconds. It
  * offers Wait and a button that closes the app. A script that runs unattended cannot answer it, and
  * a script tap that lands on the closing button ends the app. So for as long as a script runs:
- *  - the message is noticed: Android reports its own windows to the touch service, and the screen
- *    is also read now and then in case that report does not come;
+ *  - the message is noticed, by reading the screen's picture when it stands still and now and
+ *    then after a touch;
  *  - the script's touches are held while the message is up;
  *  - Wait is pressed, when that is switched on;
  *  - the log says which touch the app did not answer.
  *
- * Nothing here looks into or talks to the app under the script. The message is found by reading
- * the screen's picture, which the script reads anyway.
+ * Nothing here looks into or talks to the app under the script, and the touch service is not asked
+ * for anything new: the message is found in the screen's picture, which the script reads anyway.
+ * (Having Android report its own windows to the touch service would notice it sooner, but on
+ * Android 10 that changes which window Android takes for the active one for other accessibility
+ * tools.)
  */
 class NotRespondingWatch(
     context: Context,
@@ -96,7 +99,6 @@ class NotRespondingWatch(
         }
         thread.start()
         handler = Handler(thread.looper)
-        TouchService.onSystemWindow = hint
         handler.postDelayed(tick, TICK_MS)
     }
 
@@ -108,21 +110,12 @@ class NotRespondingWatch(
             showing = false
             lock.notifyAll()
         }
-        if (TouchService.onSystemWindow === hint) TouchService.onSystemWindow = null
         handler.removeCallbacksAndMessages(null)
         thread.quitSafely()
     }
 
-    /** One of Android's own windows has opened: it may be the message. Any thread. */
-    private val hint = Runnable {
-        if (isRunning()) {
-            // The message's window is reported while it is still fading in.
-            handler.removeCallbacks(hinted)
-            for (after in HINT_LOOKS_MS) handler.postDelayed(hinted, after)
-        }
-    }
-
-    private val hinted = Runnable { if (isRunning()) look("a system window") }
+    /** Shortly after Wait was pressed: has the message gone? */
+    private val afterPress = Runnable { if (isRunning()) look("after pressing Wait") }
 
     private fun isRunning(): Boolean = synchronized(lock) { running }
 
@@ -295,7 +288,7 @@ class NotRespondingWatch(
         Log.i(TAG, "pressed Wait at ${found.x},${found.y}")
         log(app.getString(R.string.stuck_pressed, presses))
         // See soon whether the message has gone.
-        handler.postDelayed(hinted, AFTER_PRESS_MS)
+        handler.postDelayed(afterPress, AFTER_PRESS_MS)
     }
 
     private fun gone() {
@@ -316,13 +309,10 @@ class NotRespondingWatch(
         const val STILL_TICKS = 3
 
         /** While the script touches the screen, it is read at least this often... */
-        const val NET_EVERY_MS = 15_000L
+        const val NET_EVERY_MS = 10_000L
 
         /** ...for this long after a touch: the message comes within half a minute of the touch it is about. */
         const val NET_AFTER_TOUCH_MS = 45_000L
-
-        /** After Android reports one of its windows: when to read the screen. */
-        val HINT_LOOKS_MS = longArrayOf(400L, 1300L, 2600L)
 
         /** The screen is read at this size (its longer side): enough for the message's letters. */
         const val READ_SIDE = 1600
