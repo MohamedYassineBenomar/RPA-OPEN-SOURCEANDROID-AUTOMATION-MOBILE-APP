@@ -24,6 +24,8 @@ class TouchService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         AutoTouch.worked()
+        // Also after the phone restarts: a run cut short may have left Do Not Disturb on.
+        NotificationBlock.restoreLeftover(this)
         changed(stopped = false)
     }
 

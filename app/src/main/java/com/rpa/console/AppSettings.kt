@@ -52,6 +52,16 @@ object AppSettings {
     }
 
     // Touch control is switched back on by itself when Android switches it off (see AutoTouch).
+    private const val KEY_BLOCK_NOTIFICATIONS = "block_notifications"
+
+    /** Do Not Disturb while a script runs (see NotificationBlock). Off unless the user switches it on. */
+    fun blockNotifications(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_BLOCK_NOTIFICATIONS, false)
+
+    fun setBlockNotifications(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_NOTIFICATIONS, on).apply()
+    }
+
     private const val KEY_AUTO_TOUCH = "auto_touch"
 
     fun autoTouch(context: Context): Boolean =

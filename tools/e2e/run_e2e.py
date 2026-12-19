@@ -985,6 +985,117 @@ def not_responding(con, bubble, console):
         time.sleep(1.5)
 
 
+BLOCK_SCRIPT = 'print("BLOCK-START");var k=0;while(k<240){wait(500);k=k+1;}print("BLOCK-END");'
+NOTE_TAG = "rpaDndTest"
+# Set once Do Not Disturb has been seen to work during a run: the force-stop further on then also
+# checks that a run cut short does not leave it on.
+DND_READY = [False]
+
+
+def zen_mode():
+    return sh("settings get global zen_mode").strip()
+
+
+def note_record(tag):
+    """The part of `dumpsys notification` about the notification posted with [tag], or ""."""
+    dump = sh("dumpsys notification --noredact")
+    for part in re.split(r"\n(?=\s*NotificationRecord\()", dump):
+        if f"|{tag}|" in part.split("\n", 1)[0] or f"tag={tag}" in part.split("\n", 1)[0]:
+            return part[:4000]
+    return ""
+
+
+def note_intercepted(tag):
+    """True or False: whether Do Not Disturb holds back the notification posted with [tag]; None if
+    the dump does not tell."""
+    m = re.search(r"\bm?[Ii]ntercept=(true|false)", note_record(tag))
+    return None if not m else m.group(1) == "true"
+
+
+def start_in_console(con, bubble, console, marker):
+    """Presses Run in the console (wherever it is now) and waits for [marker] in the script log."""
+    open_console(bubble)
+    time.sleep(1)
+    # ui_dump() suspends the touch service for a moment; let it reconnect before a script needs it.
+    wait_for(touch_service_bound, 15)
+    time.sleep(1.5)
+    adb("logcat", "-c")
+    tap_console(con, console, "btnRun")
+    return wait_log(marker, 20)
+
+
+def stop_in_console(con, bubble, console):
+    if open_console(bubble):
+        time.sleep(1)
+        tap_console(con, console, "btnStop")
+        wait_for(lambda: "■" in script_log() or "✓" in script_log(), 10)
+    close_console(bubble)
+    return "■" in script_log() or "✓" in script_log()
+
+
+def block_notifications(con, bubble, console):
+    """Do Not Disturb while a script runs: switched on from the main screen (which asks for the
+    access first), on during the run with a notification held back, and back as it was after."""
+    # Not Android's one-time "Do Not Disturb has changed" notice, which is about the phone, not the app.
+    sh("settings put global show_zen_upgrade_notification 0")
+    sh(f"cmd notification disallow_dnd {PKG}")
+    on = main_find("blockNotifyOnButton")
+    if not check("the main screen offers to block notifications", bool(on)):
+        return
+    tap(*on[1])
+    asked = wait_for(lambda: "com.android.settings" in focus_info(), 8)
+    check("switching it on without the access opens the Do Not Disturb access page", bool(asked), focus_info())
+    screenshot("15-dnd-access")
+    sh("input keyevent KEYCODE_BACK")
+    time.sleep(1)
+    check("the main screen asks for Do Not Disturb access", bool(main_find("blockNotifyAccessButton")))
+    allowed = sh(f"cmd notification allow_dnd {PKG}")
+    time.sleep(1)
+    xml = main_screen()
+    text = main_find("blockNotifyText")
+    check("the main screen says notifications are blocked while a script runs",
+          bool(text) and "Do Not Disturb" in html.unescape(text[0].get("text", "")),
+          html.unescape(text[0].get("text", ""))[:160] if text else "missing")
+    check("the access request goes away once it is given", main_find("blockNotifyAccessButton") is None, allowed[:200])
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(1)
+
+    before = zen_mode()
+    if not check("script shared for the run without notifications", share_script(BLOCK_SCRIPT)):
+        return
+    try:
+        out = start_in_console(con, bubble, console, "BLOCK-START")
+        if not check("the script runs", "BLOCK-START" in out, out[-200:]):
+            return
+        check("the log says Do Not Disturb is on", "Do Not Disturb is on" in script_log(), script_log()[-300:])
+        on = wait_for(lambda: zen_mode() == "1", 5)
+        check("Do Not Disturb is on while the script runs", bool(on), f"zen_mode {zen_mode()} (before {before})")
+        posted = sh(f"cmd notification post -t {shlex.quote('RPA test')} {NOTE_TAG} {shlex.quote('Sent while a script runs')}")
+        time.sleep(2)
+        held = note_intercepted(NOTE_TAG)
+        if held is None:
+            log("no hold-back state for the test notification in the dump: " + posted.strip()[:200] + " | " +
+                note_record(NOTE_TAG)[:600])
+        else:
+            check("a notification that comes during the run is held back", held, note_record(NOTE_TAG)[:600])
+        screenshot("15-dnd-on")
+        if on:
+            DND_READY[0] = True
+    finally:
+        ended = stop_in_console(con, bubble, console)
+    check("the script stops when asked", ended, script_log()[-200:])
+    back = wait_for(lambda: zen_mode() == before, 5)
+    check("Do Not Disturb is back as it was after the script", bool(back), f"zen_mode {zen_mode()} (before {before})")
+    check("the log says Do Not Disturb is back", "back as you had it" in script_log(), script_log()[-300:])
+    if note_intercepted(NOTE_TAG) is not None:
+        check("the notification that came during the run shows afterwards", note_intercepted(NOTE_TAG) is False,
+              note_record(NOTE_TAG)[:600])
+    sh(f"cmd notification cancel {NOTE_TAG} 0 >/dev/null 2>&1")
+    if not back:
+        DND_READY[0] = False
+        sh("cmd notification set_dnd off")
+
+
 def main():
     apk = sys.argv[1]
     os.makedirs(OUT, exist_ok=True)
@@ -1498,6 +1609,9 @@ def main():
     # --- an app that stops answering under a running script ------------------------------------------
     not_responding(con, bubble, console)
 
+    # --- notifications blocked while a script runs ---------------------------------------------------
+    block_notifications(con, bubble, console)
+
     # --- with the one-time permission, Touch control switches itself back on -------------------------
     sh(f"pm grant {PKG} {WRITE_SECURE}")
     granted = sh(f"dumpsys package {PKG} | grep -i 'WRITE_SECURE_SETTINGS'").strip()
@@ -1509,14 +1623,29 @@ def main():
           sh("settings get secure enabled_accessibility_services").strip())
     # Like Xiaomi closing the app from Recent apps: a force stop, and the switch is off. Opening the
     # app switches it back on, with no settings page.
+    # With a script running that has Do Not Disturb on: opening the app again puts it back as it was.
+    zen_before = zen_mode()
+    cut_short = False
+    if DND_READY[0] and share_script(BLOCK_SCRIPT):
+        out = start_in_console(con, bubble, console, "BLOCK-START")
+        cut_short = "BLOCK-START" in out and bool(wait_for(lambda: zen_mode() == "1", 5))
+        log(f"a run with Do Not Disturb on is about to be cut short: {cut_short} (zen_mode {zen_mode()})")
     TOUCH_EXPECTED[0] = False
     sh(f"am force-stop {PKG}")
+    if cut_short:
+        log(f"after the app was closed mid-run, zen_mode is {zen_mode()}")
     sh("settings delete secure enabled_accessibility_services")
     wait_for(lambda: not touch_service_bound(), 10)
     sh(f"am start -W -n {PKG}/.MainActivity")
     back = wait_for(touch_service_bound, 20)
     check("after the app was closed completely, opening it switches Touch control back on", back,
           sh("settings get secure enabled_accessibility_services").strip() + " | " + focus_info())
+    if cut_short:
+        restored = wait_for(lambda: zen_mode() == zen_before, 10)
+        check("a run cut short does not leave Do Not Disturb on once the app opens again", bool(restored),
+              f"zen_mode {zen_mode()} (before {zen_before})")
+        if not restored:
+            sh("cmd notification set_dnd off")
     TOUCH_EXPECTED[0] = bool(back)
     check("no settings page opened for it", "com.android.settings" not in focus_info(), focus_info())
     state = node(main_screen(), rid="touchState")
@@ -1555,7 +1684,7 @@ if __name__ == "__main__":
             print("----- app log -----")
             print(adb("logcat", "-d", "-v", "time", "-s", "RpaScript:V", "RpaConsole:V", "RpaCapture:V",
                       "RpaOverlay:V", "RpaOcr:V", "RpaUi:V", "RpaHost:V", "RpaAutoTouch:V", "RpaSetup:V", "RpaAdbPorts:V",
-                      "RpaWatch:V", "AndroidRuntime:E")[-6000:])
+                      "RpaWatch:V", "RpaQuiet:V", "AndroidRuntime:E")[-6000:])
         except Exception:
             pass
     if FAILURES:

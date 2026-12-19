@@ -225,6 +225,25 @@ the touches. If the log shows the same touch each time, give the app more time a
 the script (a longer wait after the button that starts loading, and no second tap while it loads).
 The message is recognised in English and in other languages written in Latin letters.
 
+### Notifications while a script runs
+
+**Notifications while a script runs** on the main screen (off by default) puts the phone in
+Android's **Do Not Disturb** for as long as a script runs, with nothing let through: no
+notification pops up at the top of the screen (where it could catch one of the script's taps),
+sounds or vibrates; none shows in the status bar or the notification shade; calls and alarms do not
+ring or cover the screen. The game's own sound keeps playing. When the script ends, Do Not Disturb
+goes back to exactly how you had it, and the notifications that came meanwhile are there. The Log
+tab says when it goes on and when it is back.
+
+The first time you switch it on, Android's **Do Not Disturb access** page opens: find RPA Console
+and switch it on. If the access is missing when a script
+starts, the script runs anyway and the Log tab says why notifications were not blocked.
+
+Calls do not ring while a script runs with this on, and an alarm set for that time does not go
+off. If the app is closed while a script runs, the phone stays in Do Not Disturb until RPA Console
+opens again (or until you switch Do Not Disturb off in the quick settings): it then puts your own
+setting back by itself.
+
 ### Screen recording
 
 On the main screen, **Screen recording** can record the screen automatically into a video, saved
@@ -278,6 +297,9 @@ updates in a loop is redrawn only when it actually changes.
   Start console again. The recording indicator in the status bar is normal while the console runs.
 - **Android says the app "isn't responding" while a script runs** — see
   [When the app under a script stops answering](#when-the-app-under-a-script-stops-answering).
+- **Notifications still pop up while a script runs** — switch **Notifications while a script runs**
+  on, and give RPA Console Do Not Disturb access; see
+  [Notifications while a script runs](#notifications-while-a-script-runs).
 - **A script reads wrong colours** — something is covering that part of the screen: the floating
   icon, the console, or a label the script drew itself.
 
