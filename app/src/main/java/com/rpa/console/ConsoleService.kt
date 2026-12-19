@@ -64,6 +64,8 @@ class ConsoleService : Service() {
             }
         }
         if (projection != null) return START_NOT_STICKY
+        // A run cut short earlier (the app was closed) may have left Do Not Disturb on.
+        NotificationBlock.restoreLeftover(this)
 
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
@@ -255,6 +257,13 @@ class ConsoleService : Service() {
         stuck.start()
         stopRequested = false
         emit(if (label == null) "▶ Run" else "▶ Run $label")
+        if (AppSettings.blockNotifications(this)) {
+            emit(getString(when (NotificationBlock.begin(this)) {
+                NotificationBlock.Start.BLOCKED -> R.string.block_on_log
+                NotificationBlock.Start.NO_ACCESS -> R.string.block_no_access_log
+                NotificationBlock.Start.FAILED -> R.string.block_failed_log
+            }))
+        }
         Log.i(TAG, "running a script of ${source.length} characters")
         screen.onScriptStarting()
         scriptRunningNow = true
@@ -319,6 +328,8 @@ class ConsoleService : Service() {
             else -> "■ " + (rt.stopMessage ?: "Script stopped")
         }
         emit(message)
+        // (Not if another script has started meanwhile.)
+        if (interp == null && NotificationBlock.end(this)) emit(getString(R.string.block_off_log))
         ui?.onScriptEnded(message, error != null)
         scriptRunningNow = false
         updateMirror()
@@ -374,6 +385,8 @@ class ConsoleService : Service() {
         stopScript()
         watch?.stop()
         watch = null
+        // The script's thread may still be finishing: Do Not Disturb is put back now all the same.
+        NotificationBlock.end(this)
         ui?.destroy()
         ui = null
         overlays?.removeAll()

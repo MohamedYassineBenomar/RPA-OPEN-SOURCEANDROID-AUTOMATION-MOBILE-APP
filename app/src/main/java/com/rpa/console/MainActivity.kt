@@ -42,6 +42,11 @@ class MainActivity : Activity() {
     private lateinit var waitOn: Button
     private lateinit var waitOff: Button
     private lateinit var waitText: TextView
+    private lateinit var blockOn: Button
+    private lateinit var blockOff: Button
+    private lateinit var blockText: TextView
+    private lateinit var blockAccessText: TextView
+    private lateinit var blockAccessButton: Button
     private lateinit var autoButtons: View
     private lateinit var autoOn: Button
     private lateinit var autoOff: Button
@@ -155,6 +160,22 @@ class MainActivity : Activity() {
             AppSettings.setPressWait(this, false)
             refresh()
         }
+        blockOn = findViewById(R.id.blockNotifyOnButton)
+        blockOff = findViewById(R.id.blockNotifyOffButton)
+        blockText = findViewById(R.id.blockNotifyText)
+        blockAccessText = findViewById(R.id.blockNotifyAccessText)
+        blockAccessButton = findViewById(R.id.blockNotifyAccessButton)
+        blockOn.setOnClickListener {
+            AppSettings.setBlockNotifications(this, true)
+            refresh()
+            // Without the access it cannot work: straight to the page that gives it.
+            if (!NotificationBlock.hasAccess(this)) openDndAccess()
+        }
+        blockOff.setOnClickListener {
+            AppSettings.setBlockNotifications(this, false)
+            refresh()
+        }
+        blockAccessButton.setOnClickListener { openDndAccess() }
         autoButtons = findViewById(R.id.autoTouchButtons)
         autoOn = findViewById(R.id.autoTouchOnButton)
         autoOff = findViewById(R.id.autoTouchOffButton)
@@ -263,6 +284,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // A run cut short (the app was closed) may have left Do Not Disturb on.
+        NotificationBlock.restoreLeftover(this)
         TouchService.addListener(touchListener)
         // The phone may have switched Touch control off while the app was closed: back on by itself.
         AutoTouch.turnOn(this)
@@ -284,6 +307,12 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Could not open system settings", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /** Android's page where the user gives apps Do Not Disturb access. */
+    private fun openDndAccess() {
+        Toast.makeText(this, R.string.block_access_toast, Toast.LENGTH_LONG).show()
+        open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     }
 
     private fun setState(view: TextView, on: Boolean) {
@@ -331,6 +360,13 @@ class MainActivity : Activity() {
         waitOn.setBackgroundResource(if (pressWait) R.drawable.btn_selected else R.drawable.btn_secondary)
         waitOff.setBackgroundResource(if (pressWait) R.drawable.btn_secondary else R.drawable.btn_selected)
         waitText.setText(if (pressWait) R.string.press_wait_on_text else R.string.press_wait_off_text)
+        val block = AppSettings.blockNotifications(this)
+        val dndAccess = NotificationBlock.hasAccess(this)
+        blockOn.setBackgroundResource(if (block) R.drawable.btn_selected else R.drawable.btn_secondary)
+        blockOff.setBackgroundResource(if (block) R.drawable.btn_secondary else R.drawable.btn_selected)
+        blockText.setText(if (block) R.string.block_on_text else R.string.block_off_text)
+        blockAccessText.visibility = if (block && !dndAccess) View.VISIBLE else View.GONE
+        blockAccessButton.visibility = if (block && !dndAccess) View.VISIBLE else View.GONE
 
         val permitted = AutoTouch.permitted(this)
         val auto = AppSettings.autoTouch(this)

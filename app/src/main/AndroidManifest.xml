@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Do Not Disturb while a script runs, if the user switches it on (NotificationBlock). The user
+         gives the access itself on Android's settings page for it. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Lets Touch control switch itself back on when the phone switches it off. No screen can give
          it: the user gives it once from a computer (adb shell pm grant ...), see AutoTouch. -->
     <uses-permission
