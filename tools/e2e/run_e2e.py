@@ -990,9 +990,11 @@ NOTE_TAG = "rpaDndTest"
 # Set once Do Not Disturb has been seen to work during a run: the force-stop further on then also
 # checks that a run cut short does not leave it on.
 # A script for the search bar: two matches at the top, one at the very end, far below what the editor
-# shows at once (the third shows only if the editor scrolls to it). Different cases on purpose.
-FIND_SCRIPT = ('print("needle 1");var a=1;print("Needle 2");var b=2;'
-               + "".join(f"var v{i}={i};" for i in range(500)) + 'print("NEEDLE 3");')
+# shows at once (the third shows only if the editor scrolls to it). Different cases on purpose. Run
+# afterwards, its sum shows that searching left every part of it as it was.
+FIND_SCRIPT = ('print("needle 1");var s=0;print("Needle 2");'
+               + "".join(f"s=s+{i};" for i in range(500)) + 'print("NEEDLE 3 "+s);')
+FIND_SUM = sum(range(500))
 
 
 def amber_pixels(path, box):
@@ -1000,7 +1002,9 @@ def amber_pixels(path, box):
     from PIL import Image
     with Image.open(path) as im:
         part = im.convert("RGB").crop(box)
-        return sum(1 for r, g, b in part.getdata() if abs(r - 210) < 30 and abs(g - 153) < 30 and abs(b - 34) < 40)
+        data = part.tobytes()
+    return sum(1 for i in range(0, len(data), 3)
+               if abs(data[i] - 210) < 30 and abs(data[i + 1] - 153) < 30 and abs(data[i + 2] - 34) < 40)
 
 
 def find_count():
@@ -1008,7 +1012,7 @@ def find_count():
     return html.unescape(n[0].get("text", "")) if n else None
 
 
-def find_in_script(bubble):
+def find_in_script(con, bubble, console):
     """The search bar over the script: finds every match whatever its case, steps both ways and goes
     round, scrolls to the match and marks it, says when nothing matches, and closes leaving the
     script as it was."""
@@ -1029,7 +1033,6 @@ def find_in_script(bubble):
     if not check("the search bar opens over the script", all(bar.values()), str([k for k, v in bar.items() if not v])):
         close_console(bubble)
         return
-    before = html.unescape(bar["editor"][0].get("text", ""))
     box = bar["editor"][2]
     shot = screenshot("40-find-open")
     check("nothing is marked before typing", amber_pixels(shot, box) < 60, f"{amber_pixels(shot, box)} px")
@@ -1089,10 +1092,6 @@ def find_in_script(bubble):
     time.sleep(1.5)
     xml = ui_dump()
     check("the close button hides the search bar", node(xml, rid="findInput") is None and find_console() is not None)
-    after = node(xml, rid="editor")
-    after = html.unescape(after[0].get("text", "")) if after else None
-    check("searching leaves the script as it was", before is not None and after == before,
-          f"{len(before or '')} vs {len(after or '')} characters")
     px = amber_pixels(screenshot("43-find-closed"), box)
     check("no marks are left after closing", px < 60, f"{px} px")
     # Back with the bar open closes the bar and keeps the console.
@@ -1106,6 +1105,11 @@ def find_in_script(bubble):
             break
     check("Back closes the search bar first, not the console",
           shown and node(ui_dump(), rid="findInput") is None and find_console() is not None)
+    out = start_in_console(con, bubble, console, "NEEDLE 3 ")
+    lines = [l.strip() for l in out.splitlines() if re.search("needle", l, re.I)]
+    check("searching leaves the script as it was: it runs to the end with the same sum",
+          lines == ["needle 1", "Needle 2", f"NEEDLE 3 {FIND_SUM}"], repr(lines))
+    wait_for(lambda: "✓" in script_log() or "✗" in script_log(), 10)
     close_console(bubble)
     time.sleep(1)
 
@@ -1728,7 +1732,7 @@ def main():
         close_console(bubble)
 
     # --- finding text in the script -------------------------------------------------------------------
-    find_in_script(bubble)
+    find_in_script(con, bubble, console)
 
     # --- an app that stops answering under a running script ------------------------------------------
     not_responding(con, bubble, console)

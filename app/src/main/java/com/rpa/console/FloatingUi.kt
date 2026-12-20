@@ -95,6 +95,7 @@ class FloatingUi(private val service: ConsoleService) {
     private val marks = ArrayList<FindMark>()
     /** The script changed since [found] was worked out, so its offsets may be out of date. */
     private var foundStale = false
+    private var lastFindEnter = 0L
 
     private enum class Tab { SCRIPT, LOG, LIBRARY }
 
@@ -791,15 +792,16 @@ class FloatingUi(private val service: ConsoleService) {
         })
         findInput.setOnEditorActionListener { _, actionId, event ->
             // The keyboard's search key, or Enter (which comes as a press and a release).
-            if (event == null || actionId != EditorInfo.IME_NULL) {
-                stepFind(1)
-                true
-            } else if (event.keyCode == KeyEvent.KEYCODE_ENTER) {
-                if (event.action == KeyEvent.ACTION_DOWN) stepFind(1)
-                true
-            } else {
-                false
+            val enter = event == null || actionId != EditorInfo.IME_NULL ||
+                event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+            if (enter && (event == null || event.action == KeyEvent.ACTION_DOWN)) {
+                // Some keyboards pass on one press twice, as the search action and as the Enter key
+                // itself: count it once.
+                val now = SystemClock.uptimeMillis()
+                if (now - lastFindEnter > ENTER_REPEAT_MS) stepFind(1)
+                lastFindEnter = now
             }
+            enter
         }
         v.findViewById<View>(R.id.findPrev).setOnClickListener { stepFind(-1) }
         v.findViewById<View>(R.id.findNext).setOnClickListener { stepFind(1) }
@@ -1946,6 +1948,8 @@ class FloatingUi(private val service: ConsoleService) {
         const val MATCH_BG = 0xFFD29922.toInt()
         const val MATCH_FG = 0xFF0D1117.toInt()
         const val OTHER_MATCH_BG = 0x66D29922
+        /** One press of the search key or Enter, even when it arrives twice. */
+        const val ENTER_REPEAT_MS = 400L
 
         /** Display frames (and at least / at most this long) for a hidden window to stop catching touches. */
         const val SETTLE_FRAMES = 3
