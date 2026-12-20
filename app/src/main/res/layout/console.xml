@@ -112,6 +112,15 @@
                 android:textSize="12sp" />
 
             <ImageView
+                android:id="@+id/btnFind"
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/find_open"
+                android:scaleType="center"
+                android:src="@drawable/ic_search" />
+
+            <ImageView
                 android:id="@+id/btnTop"
                 android:layout_width="36dp"
                 android:layout_height="match_parent"
@@ -137,6 +146,76 @@
                 android:textColor="@color/green"
                 android:textSize="12sp" />
         </com.rpa.console.DragBar>
+
+        <!-- find in the script; shown by the search button -->
+        <LinearLayout
+            android:id="@+id/findBar"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:background="@color/surface"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/findInput"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:fontFamily="monospace"
+                android:gravity="center_vertical"
+                android:hint="@string/find_hint"
+                android:imeOptions="actionSearch|flagNoExtractUi|flagNoFullscreen"
+                android:importantForAutofill="no"
+                android:inputType="text|textNoSuggestions|textVisiblePassword"
+                android:maxLines="1"
+                android:paddingStart="10dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/text_dim"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/findCount"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:fontFamily="monospace"
+                android:gravity="center_vertical"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:singleLine="true"
+                android:textColor="@color/text_dim"
+                android:textSize="12sp" />
+
+            <ImageView
+                android:id="@+id/findPrev"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/find_prev"
+                android:scaleType="center"
+                android:src="@drawable/ic_find_prev" />
+
+            <ImageView
+                android:id="@+id/findNext"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/find_next"
+                android:scaleType="center"
+                android:src="@drawable/ic_find_next" />
+
+            <ImageView
+                android:id="@+id/findClose"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/find_close"
+                android:scaleType="center"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
 
         <FrameLayout
             android:layout_width="match_parent"

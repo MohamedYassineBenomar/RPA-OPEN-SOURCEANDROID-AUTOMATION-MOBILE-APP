@@ -173,6 +173,13 @@
     <string name="tab_projects">Projects</string>
     <string name="to_top">Go to the top of the script</string>
     <string name="to_bottom">Go to the end of the script</string>
+    <string name="find_open">Find in the script</string>
+    <string name="find_hint">Find in script</string>
+    <string name="find_none">No match</string>
+    <string name="find_count">%1$d/%2$d</string>
+    <string name="find_prev">Previous match</string>
+    <string name="find_next">Next match</string>
+    <string name="find_close">Close the search</string>
     <string name="tab_editor">Editor</string>
     <string name="unsaved_script">not saved in a project</string>
     <string name="title_unsaved">Not saved in a project — tap Save to keep it</string>

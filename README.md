@@ -115,6 +115,12 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
 - **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
   seconds). The script is saved automatically.
 - The two arrow buttons next to **Save** jump straight to the top or the very end of the script.
+- The **magnifier** button (left of the arrows) opens a search bar over the script. Type what you
+  are looking for: every place it appears is marked, the count shows which one you are on
+  (`2/7`), and the script scrolls to it. Upper and lower case do not matter. The **⌄** button (or
+  the keyboard's search key) goes to the next match, **⌃** to the previous one; both go round at
+  the end. Select a word in the script first to search for it at once. **✕** or Back closes the
+  bar and leaves the match selected in the script; the search never changes the script.
 - A script can also be sent to the app: use **Share** on the text in any app (or open a `.txt`
   file) and pick RPA Console, then tap **Load into console**.
 - **Run** starts the script. The console folds away so the script can see and touch the whole

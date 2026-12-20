@@ -13,7 +13,11 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.Layout
+import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.style.CharacterStyle
+import android.text.style.UpdateAppearance
 import android.util.Log
 import android.util.TypedValue
 import android.view.Choreographer
@@ -21,11 +25,13 @@ import android.view.ContextThemeWrapper
 import android.view.Display
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.ViewGroup
 import android.widget.EditText
@@ -76,6 +82,19 @@ class FloatingUi(private val service: ConsoleService) {
     private lateinit var scriptTitle: TextView
     private lateinit var libraryScroll: ScrollView
     private lateinit var libraryList: LinearLayout
+
+    // The search bar over the script: what was found, which match is shown, and how they are marked.
+    private lateinit var findBar: View
+    private lateinit var findInput: EditText
+    private lateinit var findCount: TextView
+    private var findShown = false
+    private var found = IntArray(0)
+    private var foundQuery = ""
+    private var current = -1
+    private var currentMark: FindMark? = null
+    private val marks = ArrayList<FindMark>()
+    /** The script changed since [found] was worked out, so its offsets may be out of date. */
+    private var foundStale = false
 
     private enum class Tab { SCRIPT, LOG, LIBRARY }
 
@@ -645,7 +664,7 @@ class FloatingUi(private val service: ConsoleService) {
         root?.let { return it }
         val v = LayoutInflater.from(themed).inflate(R.layout.console, null) as ConsoleRootLayout
         // Posted, so the window is not removed while it is still handling the key event.
-        v.onBack = { main.post { hideConsole() } }
+        v.onBack = { main.post { if (findShown) closeFind(true) else hideConsole() } }
         editor = v.findViewById(R.id.editor)
         logScroll = v.findViewById(R.id.logScroll)
         logText = v.findViewById(R.id.logText)
@@ -672,6 +691,7 @@ class FloatingUi(private val service: ConsoleService) {
         if (Build.VERSION.SDK_INT >= 35) {
             v.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
             editor.setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
+            v.findViewById<View>(R.id.findInput).setContentSensitivity(View.CONTENT_SENSITIVITY_NOT_SENSITIVE)
         }
         editor.setText(ScriptStore.load(service))
         Library.get(service) // runs the one-time migration first, which may set what is loaded
@@ -684,8 +704,15 @@ class FloatingUi(private val service: ConsoleService) {
                 main.removeCallbacks(saveLater)
                 main.postDelayed(saveLater, 1200)
                 refreshEdited()
+                if (findShown) {
+                    // Find again once the typing pauses, without moving away from where it happens.
+                    foundStale = true
+                    main.removeCallbacks(refindLater)
+                    main.postDelayed(refindLater, 400)
+                }
             }
         })
+        setUpFind(v)
 
         btnRun.setOnClickListener { onRun() }
         btnStop.setOnClickListener { service.stopScript() }
@@ -718,6 +745,7 @@ class FloatingUi(private val service: ConsoleService) {
         v.findViewById<View>(R.id.btnSave).setOnClickListener { onSave() }
         v.findViewById<View>(R.id.btnTop).setOnClickListener { jumpTo(false) }
         v.findViewById<View>(R.id.btnBottom).setOnClickListener { jumpTo(true) }
+        v.findViewById<View>(R.id.btnFind).setOnClickListener { openFind() }
         v.findViewById<View>(R.id.btnHide).visibility = View.GONE
         v.findViewById<View>(R.id.btnExit).setOnClickListener {
             val now = SystemClock.uptimeMillis()
@@ -734,6 +762,167 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private val saveLater = Runnable { saveScript() }
+
+    // ----- find in the script ---------------------------------------------------------------------
+
+    /** Marks a match in the script. Drawn only: it is not copied with the text and changes no layout. */
+    private class FindMark(private val back: Int, private val fore: Int) : CharacterStyle(), UpdateAppearance {
+        override fun updateDrawState(tp: TextPaint) {
+            tp.bgColor = back
+            if (fore != 0) tp.color = fore
+        }
+    }
+
+    private val findLater = Runnable { runFind(findFrom(), scroll = true) }
+    private val refindLater = Runnable { if (findShown) runFind(editor.selectionStart, scroll = false) }
+
+    private fun setUpFind(v: View) {
+        findBar = v.findViewById(R.id.findBar)
+        findInput = v.findViewById(R.id.findInput)
+        findCount = v.findViewById(R.id.findCount)
+        findInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!findShown) return
+                main.removeCallbacks(findLater)
+                main.postDelayed(findLater, 150)
+            }
+        })
+        findInput.setOnEditorActionListener { _, actionId, event ->
+            // The keyboard's search key, or Enter (which comes as a press and a release).
+            if (event == null || actionId != EditorInfo.IME_NULL) {
+                stepFind(1)
+                true
+            } else if (event.keyCode == KeyEvent.KEYCODE_ENTER) {
+                if (event.action == KeyEvent.ACTION_DOWN) stepFind(1)
+                true
+            } else {
+                false
+            }
+        }
+        v.findViewById<View>(R.id.findPrev).setOnClickListener { stepFind(-1) }
+        v.findViewById<View>(R.id.findNext).setOnClickListener { stepFind(1) }
+        v.findViewById<View>(R.id.findClose).setOnClickListener { closeFind(true) }
+    }
+
+    /** Opens the search bar, with the selected words (if short) ready to look for. */
+    private fun openFind() {
+        if (tab != Tab.SCRIPT) setTab(Tab.SCRIPT)
+        val a = Math.min(editor.selectionStart, editor.selectionEnd)
+        val b = Math.max(editor.selectionStart, editor.selectionEnd)
+        if (a >= 0 && b > a && b - a <= 100) {
+            val picked = editor.text.subSequence(a, b).toString()
+            if ('\n' !in picked) findInput.setText(picked)
+        }
+        findShown = true
+        findBar.visibility = View.VISIBLE
+        findInput.requestFocus()
+        findInput.selectAll()
+        findInput.post {
+            if (findShown) service.getSystemService(InputMethodManager::class.java).showSoftInput(findInput, 0)
+        }
+        runFind(Math.max(a, 0), scroll = true)
+    }
+
+    /** Closes the search bar. The match that was shown stays selected in the script. */
+    private fun closeFind(focusEditor: Boolean) {
+        if (!findShown) return
+        main.removeCallbacks(findLater)
+        main.removeCallbacks(refindLater)
+        val text = editor.text
+        val at = currentMark?.let { text.getSpanStart(it) } ?: -1
+        val end = currentMark?.let { text.getSpanEnd(it) } ?: -1
+        clearMarks()
+        findShown = false
+        found = IntArray(0)
+        current = -1
+        findBar.visibility = View.GONE
+        if (focusEditor) {
+            hideKeyboard()
+            editor.requestFocus()
+            if (at >= 0 && end >= at) editor.setSelection(at, end)
+        }
+    }
+
+    /** Where to look from: the match shown now, else the cursor in the script. */
+    private fun findFrom(): Int {
+        val at = currentMark?.let { editor.text.getSpanStart(it) } ?: -1
+        return if (at >= 0) at else Math.max(editor.selectionStart, 0)
+    }
+
+    private fun runFind(from: Int, scroll: Boolean) {
+        main.removeCallbacks(findLater)
+        main.removeCallbacks(refindLater)
+        foundQuery = findInput.text.toString()
+        found = ScriptFind.find(editor.text, foundQuery)
+        foundStale = false
+        current = ScriptFind.nearest(found, from)
+        showFound(scroll)
+    }
+
+    /** The next (1) or previous (-1) match, going round at either end. */
+    private fun stepFind(by: Int) {
+        if (!findShown) return
+        if (findInput.text.toString() != foundQuery) {
+            // Typed just now: start from the nearest match, as the pause after typing would have.
+            runFind(findFrom(), scroll = true)
+            return
+        }
+        if (foundStale) runFind(findFrom(), scroll = false)
+        if (found.isEmpty()) return
+        current = ScriptFind.step(found.size, current, by)
+        showFound(scroll = true)
+    }
+
+    private fun clearMarks() {
+        val text = editor.text
+        for (m in marks) text.removeSpan(m)
+        marks.clear()
+        currentMark = null
+    }
+
+    private fun showFound(scroll: Boolean) {
+        clearMarks()
+        val n = found.size
+        if (n == 0) {
+            val none = foundQuery.isNotEmpty()
+            findCount.text = if (none) service.getString(R.string.find_none) else ""
+            findCount.setTextColor(service.getColor(if (none) R.color.red else R.color.text_dim))
+            return
+        }
+        val text = editor.text
+        val len = foundQuery.length
+        for (i in ScriptFind.window(n, current, MARKED_MATCHES)) {
+            val at = found[i]
+            if (at + len > text.length) break
+            val mark = if (i == current) FindMark(MATCH_BG, MATCH_FG) else FindMark(OTHER_MATCH_BG, 0)
+            text.setSpan(mark, at, at + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            marks.add(mark)
+            if (i == current) currentMark = mark
+        }
+        findCount.text = service.getString(R.string.find_count, current + 1, n)
+        findCount.setTextColor(service.getColor(R.color.text_dim))
+        if (scroll) showMatch(found[current], found[current] + len)
+    }
+
+    /** Selects the match in the script and scrolls it to a third of the way down the editor. */
+    private fun showMatch(at: Int, end: Int, tries: Int = 0) {
+        if (end > editor.length()) return
+        if (tries == 0) editor.setSelection(at, end)
+        editor.post {
+            if (!findShown) return@post
+            val layout = editor.layout
+            if (layout == null || editor.height == 0) {
+                if (tries < 5) main.postDelayed({ showMatch(at, end, tries + 1) }, 50)
+                return@post
+            }
+            val pads = editor.totalPaddingTop + editor.totalPaddingBottom
+            val most = Math.max(0, layout.height + pads - editor.height)
+            val top = layout.getLineTop(layout.getLineForOffset(at))
+            editor.scrollTo(0, (top - (editor.height - pads) / 3).coerceIn(0, most))
+        }
+    }
 
     private fun saveScript() {
         if (root == null) return
@@ -1006,6 +1195,7 @@ class FloatingUi(private val service: ConsoleService) {
     }
 
     private fun applyTab() {
+        if (tab != Tab.SCRIPT) closeFind(false)
         editor.visibility = if (tab == Tab.SCRIPT) View.VISIBLE else View.GONE
         logScroll.visibility = if (tab == Tab.LOG) View.VISIBLE else View.GONE
         libraryScroll.visibility = if (tab == Tab.LIBRARY) View.VISIBLE else View.GONE
@@ -1750,6 +1940,12 @@ class FloatingUi(private val service: ConsoleService) {
         /** The touch lock comes back this long after a script's last touch (a quick series passes at once). */
         const val LOCK_RETURN_MS = 400L
         const val LOCK_OPEN_TIMEOUT_MS = 500L
+
+        /** How many matches are marked at once, around the one shown (the count covers them all). */
+        const val MARKED_MATCHES = 300
+        const val MATCH_BG = 0xFFD29922.toInt()
+        const val MATCH_FG = 0xFF0D1117.toInt()
+        const val OTHER_MATCH_BG = 0x66D29922
 
         /** Display frames (and at least / at most this long) for a hidden window to stop catching touches. */
         const val SETTLE_FRAMES = 3
