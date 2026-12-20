@@ -989,6 +989,131 @@ BLOCK_SCRIPT = 'print("BLOCK-START");var k=0;while(k<240){wait(500);k=k+1;}print
 NOTE_TAG = "rpaDndTest"
 # Set once Do Not Disturb has been seen to work during a run: the force-stop further on then also
 # checks that a run cut short does not leave it on.
+# A script for the search bar: two matches at the top, one at the very end, far below what the editor
+# shows at once (the third shows only if the editor scrolls to it). Different cases on purpose. Run
+# afterwards, its sum shows that searching left every part of it as it was.
+FIND_SCRIPT = ('print("needle 1");var s=0;print("Needle 2");'
+               + "".join(f"s=s+{i};" for i in range(500)) + 'print("NEEDLE 3 "+s);')
+FIND_SUM = sum(range(500))
+
+
+def amber_pixels(path, box):
+    """How many pixels in [box] have the colour of the match shown by the search bar."""
+    from PIL import Image
+    with Image.open(path) as im:
+        part = im.convert("RGB").crop(box)
+        data = part.tobytes()
+    return sum(1 for i in range(0, len(data), 3)
+               if abs(data[i] - 210) < 30 and abs(data[i + 1] - 153) < 30 and abs(data[i + 2] - 34) < 40)
+
+
+def find_count():
+    n = node(ui_dump(), rid="findCount")
+    return html.unescape(n[0].get("text", "")) if n else None
+
+
+def find_in_script(con, bubble, console):
+    """The search bar over the script: finds every match whatever its case, steps both ways and goes
+    round, scrolls to the match and marks it, says when nothing matches, and closes leaving the
+    script as it was."""
+    if not check("script shared for the search bar", share_script(FIND_SCRIPT)):
+        return
+    if not check("console opens for the search bar", open_console(bubble)):
+        return
+    time.sleep(1)
+    btn = node(ui_dump(), rid="btnFind")
+    if not check("the console has a search button", bool(btn)):
+        close_console(bubble)
+        return
+    # The search button also brings the script back if the console opened on the log.
+    tap(*btn[1])
+    time.sleep(1.5)
+    xml = ui_dump()
+    bar = {rid: node(xml, rid=rid) for rid in ("editor", "findInput", "findCount", "findPrev", "findNext", "findClose")}
+    if not check("the search bar opens over the script", all(bar.values()), str([k for k, v in bar.items() if not v])):
+        close_console(bubble)
+        return
+    box = bar["editor"][2]
+    shot = screenshot("40-find-open")
+    check("nothing is marked before typing", amber_pixels(shot, box) < 60, f"{amber_pixels(shot, box)} px")
+    type_text("needle")
+    time.sleep(1.5)
+    text = find_count() or ""
+    m = re.fullmatch(r"([123])/3", text)
+    check("it finds all three, whatever their case", bool(m), repr(text))
+    if not m:
+        close_console(bubble)
+        return
+    i = int(m.group(1))
+    tap(*bar["findNext"][1])
+    time.sleep(1)
+    text = find_count()
+    check("the down arrow goes to the next match", text == f"{i % 3 + 1}/3", f"from {i}/3 to {text}")
+    tap(*bar["findPrev"][1])
+    time.sleep(0.8)
+    tap(*bar["findPrev"][1])
+    time.sleep(1)
+    text = find_count()
+    check("the up arrow goes back, round to the last from the first", text == f"{(i - 2) % 3 + 1}/3",
+          f"from {i}/3 to {text}")
+    # On to the last one, at the very end of the script.
+    for _ in range(3):
+        if find_count() == "3/3":
+            break
+        tap(*bar["findNext"][1])
+        time.sleep(1)
+    text = find_count()
+    check("the down arrow reaches the match at the end", text == "3/3", repr(text))
+    time.sleep(0.5)
+    shot = screenshot("41-find-last")
+    thumbnail(shot, "find-last")
+    px = amber_pixels(shot, box)
+    check("the editor scrolls to the match at the end and marks it", px > 300, f"{px} px")
+    # Enter does what the keyboard's search key does: the next match, round to the first.
+    sh("input keyevent KEYCODE_ENTER")
+    time.sleep(1.2)
+    text = find_count()
+    check("Enter goes on to the next match, round to the first after the last", text == "1/3", repr(text))
+    px = amber_pixels(screenshot("42-find-first"), box)
+    check("and scrolls back up to it", px > 300, f"{px} px")
+    type_text("x")
+    time.sleep(1.5)
+    text = find_count()
+    check("it says when nothing matches", text == "No match", repr(text))
+    sh("input keyevent KEYCODE_DEL")
+    time.sleep(1.5)
+    text = find_count()
+    check("and finds again once the text matches", bool(text and text.endswith("/3")), repr(text))
+    # Back first hides the keyboard, if it is up; then it closes the search bar, not the console.
+    xml = ui_dump()
+    close = node(xml, rid="findClose")
+    if close:
+        tap(*close[1])
+    time.sleep(1.5)
+    xml = ui_dump()
+    check("the close button hides the search bar", node(xml, rid="findInput") is None and find_console() is not None)
+    px = amber_pixels(screenshot("43-find-closed"), box)
+    check("no marks are left after closing", px < 60, f"{px} px")
+    # Back with the bar open closes the bar and keeps the console.
+    tap(*btn[1])
+    time.sleep(1.5)
+    shown = node(ui_dump(), rid="findInput") is not None
+    for _ in range(2):
+        sh("input keyevent KEYCODE_BACK")
+        time.sleep(1.2)
+        if node(ui_dump(), rid="findInput") is None:
+            break
+    check("Back closes the search bar first, not the console",
+          shown and node(ui_dump(), rid="findInput") is None and find_console() is not None)
+    out = start_in_console(con, bubble, console, "NEEDLE 3 ")
+    lines = [l.strip() for l in out.splitlines() if re.search("needle", l, re.I)]
+    check("searching leaves the script as it was: it runs to the end with the same sum",
+          lines == ["needle 1", "Needle 2", f"NEEDLE 3 {FIND_SUM}"], repr(lines))
+    wait_for(lambda: "✓" in script_log() or "✗" in script_log(), 10)
+    close_console(bubble)
+    time.sleep(1)
+
+
 DND_READY = [False]
 
 
@@ -1605,6 +1730,9 @@ def main():
                 sh(f"input swipe {x} {y + (again[1] - before[1])} {x} {y} 800")
                 time.sleep(1.5)
         close_console(bubble)
+
+    # --- finding text in the script -------------------------------------------------------------------
+    find_in_script(con, bubble, console)
 
     # --- an app that stops answering under a running script ------------------------------------------
     not_responding(con, bubble, console)
