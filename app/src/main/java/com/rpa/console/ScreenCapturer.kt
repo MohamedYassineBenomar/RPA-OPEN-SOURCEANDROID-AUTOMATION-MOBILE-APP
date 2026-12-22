@@ -303,6 +303,33 @@ class ScreenCapturer(
     }
 
     /**
+     * Runs [use] on the live screen's picture (never the Cache.screen() snapshot), given the colour at
+     * any point of it, its width and its height. Null when there is no frame. The picture is only
+     * valid during the call, which holds up other reads.
+     */
+    fun <T> withPixels(use: (PhonePopup.Pixels, Int, Int) -> T?): T? {
+        synchronized(lock) {
+            if (released) return null
+            refresh()
+            val img = latest ?: return null
+            return try {
+                val plane = img.planes[0]
+                val b = plane.buffer
+                val rs = plane.rowStride
+                val ps = plane.pixelStride
+                // Stored as R,G,B,A bytes.
+                use({ x, y ->
+                    val o = y * rs + x * ps
+                    ((b.get(o).toInt() and 0xFF) shl 16) or ((b.get(o + 1).toInt() and 0xFF) shl 8) or (b.get(o + 2).toInt() and 0xFF)
+                }, img.width, img.height)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not look at the frame", e)
+                null
+            }
+        }
+    }
+
+    /**
      * A copy of the live screen as a picture of its own (never the Cache.screen() snapshot), or null
      * when there is no frame. The caller recycles it.
      */

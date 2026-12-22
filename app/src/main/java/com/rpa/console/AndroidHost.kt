@@ -10,7 +10,6 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -22,8 +21,6 @@ import com.rpa.engine.ScriptError
 import com.rpa.engine.ScriptHost
 import com.rpa.engine.StopSignal
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** Connects the script engine to the real phone: screen pixels, touches, overlays, text recognition. */
 class AndroidHost(
@@ -31,14 +28,14 @@ class AndroidHost(
     private val capturer: ScreenCapturer,
     private val overlays: OverlayManager,
     private val ocr: OcrEngine,
-    private val icon: FloatingIcon,
+    private val sender: TouchSender,
     /**
      * How long one look at the live screen takes, in milliseconds (0 = as fast as possible).
      * Macrorify spends roughly this long grabbing a screenshot for every Color.get / getAll, and
      * scripts written there count loop iterations as time, so matching it keeps their timing.
      */
     private val captureMs: Long,
-    /** Holds touches while Android's "isn't responding" message is up, and notes each touch. */
+    /** Holds touches while a message or pop-up of the phone is over the app, and notes each touch. */
     private val watch: NotRespondingWatch?,
     private val logSink: (String) -> Unit,
 ) : ScriptHost {
@@ -89,50 +86,19 @@ class AndroidHost(
 
     /** Sends a touch along [path], which starts at ([x], [y]). */
     private fun send(path: Path, durationMs: Long, x: Int, y: Int, swipe: Boolean) {
-        // Not onto Android's "isn't responding" message: one of its buttons closes the app.
+        // Not onto a message of the phone: a button of Android's "isn't responding" closes the app.
         try {
             watch?.awaitClear()
         } catch (e: InterruptedException) {
             throw StopSignal()
         }
         val service = touch()
-        val underIcon = icon.covers(x, y)
-        // The touch lock catches every touch, the script's too: it steps aside for the script's touches.
-        val locked = icon.touchLocked
-        var lockOpened = false
         val delivered = try {
-            // Only when something had to step aside just now may Android not have applied it in time.
-            var stepped = false
-            if (locked) {
-                lockOpened = true
-                stepped = icon.openLock()
-            }
-            if (underIcon) {
-                // Take the icon off screen for the touch, so it lands on what is underneath.
-                val hidden = CountDownLatch(1)
-                main.post {
-                    icon.setAside(true)
-                    icon.afterSettle { hidden.countDown() }
-                }
-                hidden.await(1, TimeUnit.SECONDS)
-                stepped = true
-            }
-            val sentAt = SystemClock.uptimeMillis()
-            watch?.touched(x, y, swipe)
-            var ok = service.perform(path, durationMs)
-            if (locked && stepped && caughtByLock(x, y, sentAt)) {
-                // Android had not moved the lock aside in time and it caught the touch: send it again.
-                Thread.sleep(RESEND_PAUSE_MS)
-                ok = service.perform(path, durationMs)
-            }
-            ok
+            sender.send(service, path, durationMs, x, y) { watch?.touched(x, y, swipe) }
         } catch (e: InterruptedException) {
             throw StopSignal()
         } catch (e: RuntimeException) {
             throw ScriptError("The touch could not be sent: ${e.message ?: e.javaClass.simpleName}")
-        } finally {
-            if (underIcon) main.post { icon.setAside(false) }
-            if (lockOpened) icon.lockTouchDone()
         }
         if (!delivered && !warnedCancelled) {
             warnedCancelled = true
@@ -157,15 +123,6 @@ class AndroidHost(
         if (count == 1) path.lineTo(clampX(xs[0]), clampY(ys[0]))
         // A swipe is caught by whatever window is under its first point.
         send(path, durationMs, clampX(xs[0]).toInt(), clampY(ys[0]).toInt(), swipe = count > 1)
-    }
-
-    /** True when the touch lock caught a touch at ([x], [y]) since [since]: the script's own. */
-    private fun caughtByLock(x: Int, y: Int, since: Long): Boolean {
-        // Let the main thread take in a touch that has just arrived.
-        val seen = CountDownLatch(1)
-        main.post { seen.countDown() }
-        seen.await(200, TimeUnit.MILLISECONDS)
-        return icon.lockCaught(x, y, since)
     }
 
     override fun sleep(ms: Long) {
@@ -306,9 +263,6 @@ class AndroidHost(
 
     private companion object {
         const val TAG = "RpaHost"
-
-        /** Before a touch the lock caught is sent again: time for Android to finish moving it aside. */
-        const val RESEND_PAUSE_MS = 40L
     }
 }
 

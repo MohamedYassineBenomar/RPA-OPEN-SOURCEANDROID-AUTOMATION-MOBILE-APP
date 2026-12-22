@@ -12,6 +12,7 @@ version from the editor, and checks the in-app Projects screens.
 Screenshots are written to $E2E_OUT (default: e2e-out); set E2E_THUMBS=1 to also print small
 copies into the log. Exit status is non-zero on any failure.
 """
+import difflib
 import base64
 import html
 import os
@@ -174,7 +175,8 @@ def node(xml, rid=None, text_re=None, desc_re=None):
     [rid] is an id of this app ("btnRun") or a full one ("android:id/button1")."""
     full_rid = None if rid is None else (rid if ":id/" in rid else f"{PKG}:id/{rid}")
     for m in re.finditer(r"<node ([^>]*?)/?>", xml):
-        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', m.group(1)))
+        # (A value with double quotes in it is written between single ones.)
+        attrs = {k: a or b for k, a, b in re.findall(r"""([\w:-]+)=(?:"([^"]*)"|'([^']*)')""", m.group(1))}
         if full_rid is not None and attrs.get("resource-id") != full_rid:
             continue
         if text_re is not None and not re.search(text_re, html.unescape(attrs.get("text", "")), re.I):
@@ -403,25 +405,43 @@ def share_script(text):
         return False
     time.sleep(1.5)
     load = None
-    for _ in range(3):
-        load = node(ui_dump(), rid="importLoadButton")
+    for _ in range(4):
+        xml = ui_dump()
+        load = node(xml, rid="importLoadButton")
         if load:
             break
-        log(f"no 'Load into console' button yet; focus: {focus_info()}")
+        shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:8]
+        log(f"no 'Load into console' button yet; focus: {focus_info()}; showing: {shown}")
+        if node(xml, rid="btnRun"):
+            # The floating console is open in front of the app: Back closes it.
+            sh("input keyevent KEYCODE_BACK")
         time.sleep(2)
     if not load:
         return False
     tap(*load[1])
-    time.sleep(1.2)
-    # The console's current text is not saved in a project, so the app asks before replacing it.
-    xml = ui_dump()
-    if "Replace the console" in html.unescape(xml):
-        yes = node(xml, rid="android:id/button1")
-        log("app asks before replacing unsaved console text; answering " + (yes[0].get("text", "?") if yes else "nothing found"))
-        if not yes:
-            return False
-        tap(*yes[1])
-        time.sleep(1)
+    # Until the app has asked (the console's current text is not saved in a project, so it asks before
+    # replacing it) or has taken the script, which puts the button away: a slow emulator takes a while.
+    taken = False
+    for _ in range(5):
+        time.sleep(1.2)
+        xml = ui_dump()
+        load = node(xml, rid="importLoadButton")
+        if "Replace the console" in html.unescape(xml):
+            yes = node(xml, rid="android:id/button1")
+            log("app asks before replacing unsaved console text; answering " + (yes[0].get("text", "?") if yes else "nothing found"))
+            if not yes:
+                return False
+            tap(*yes[1])
+            time.sleep(1)
+            taken = True
+        elif not load and f'resource-id="{PKG}:id/' in xml:
+            taken = True
+        else:
+            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}")
+        if taken:
+            break
+    if not taken:
+        return False
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1.5)
     return True
@@ -1110,6 +1130,8 @@ def find_in_script(con, bubble, console):
     check("searching leaves the script as it was: it runs to the end with the same sum",
           lines == ["needle 1", "Needle 2", f"NEEDLE 3 {FIND_SUM}"], repr(lines))
     wait_for(lambda: "✓" in script_log() or "✗" in script_log(), 10)
+    # A run that is over almost at once brings the console back with the result.
+    wait_for(find_console, 5)
     close_console(bubble)
     time.sleep(1)
 
@@ -1219,6 +1241,136 @@ def block_notifications(con, bubble, console):
     if not back:
         DND_READY[0] = False
         sh("cmd notification set_dnd off")
+
+
+POPUP_PKG = "com.rpa.popuptest"
+POPUP_APK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "popup-app/build/outputs/apk/debug/popup-app-debug.apk")
+# Touches the middle of the screen's lower part twice a second: where the windows come up.
+POPUP_SCRIPT = 'print("POP-START");var k=0;while(k<400){click(Point(540,1750));wait(450);k=k+1;}print("POP-END");'
+
+
+def popup_log():
+    """What was touched in the stand-in game and in its windows: [(seconds, what)]."""
+    out = adb("logcat", "-d", "-v", "epoch", "-s", "RpaPopupTest:I")
+    return [(float(m.group(1)), m.group(2).strip()) for m in
+            re.finditer(r"^\s*(\d+\.\d+).*?RpaPopupTest\s*:\s*(.*)$", out, re.M)]
+
+
+def show_popup(kind):
+    sh(f"am start -n {POPUP_PKG}/.GameActivity --es popup {kind}")
+
+
+def popup_events(kind, seconds, until=None):
+    """Shows a window of [kind] over the game and returns what happened from then on, for at most
+    [seconds] (or until [until] is among it and the game is touched again)."""
+    adb("logcat", "-c")
+    show_popup(kind)
+
+    def done():
+        seen = [w for _, w in popup_log()]
+        return until in seen and "GAME tap" in seen[seen.index(until):]
+    if until:
+        wait_for(done, seconds)
+    else:
+        time.sleep(seconds)
+    return popup_log()
+
+
+def popup_run(con, bubble, console):
+    sh("input keyevent KEYCODE_HOME")
+    sh(f"am start -n {POPUP_PKG}/.GameActivity")
+    time.sleep(1.5)
+    out = start_in_console(con, bubble, console, "POP-START")
+    ok = check("a script runs over the stand-in game", "POP-START" in out, out[-200:])
+    return ok and check("its touches reach the game", bool(wait_for(lambda: any(w == "GAME tap" for _, w in popup_log()), 8)))
+
+
+def phone_popups(con, bubble, console):
+    """Windows the phone puts over the game (low battery) are closed with the button that changes
+    nothing while a script runs, the script's touches wait meanwhile, and the game's own are left."""
+    if not check("the stand-in game is built", os.path.exists(POPUP_APK), POPUP_APK):
+        return
+    adb("install", "-r", POPUP_APK)
+    try:
+        if not check("script shared for the run with pop-ups", share_script(POPUP_SCRIPT)) or not popup_run(con, bubble, console):
+            return
+        cases = [
+            # kind, button to press, button that must not be pressed, seconds, what the window says
+            ("battery", "Got it", "Battery saver", 25, "Less than 10% of battery remaining"),
+            ("single", "Got it", None, 45, "Charging paused"),
+            ("stock", "No thanks", "Turn on", 45, "Turn on Battery Saver?"),
+        ]
+        for kind, good, bad, seconds, words in cases:
+            events = popup_events(kind, seconds, until=f"CLOSED {kind}")
+            what = [w for _, w in events]
+            opened = next((t for t, w in events if w == f"OPEN {kind}"), None)
+            pressed = next((t for t, w in events if w == f"PRESSED {good}"), None)
+            took = f"{pressed - opened:.1f} s after it opened" if opened and pressed else str(what[-8:])
+            check(f"{kind} window: closed with {good}", pressed is not None, took)
+            if bad:
+                check(f"{kind} window: {bad} is never pressed", f"PRESSED {bad}" not in what, str(what[-8:]))
+            if kind == "battery":
+                # One may have been on its way when the window came up.
+                check("the script's touches wait while it is up", what.count("CARD tap") <= 1, f"{what.count('CARD tap')} on the window")
+            after = what[what.index(f"CLOSED {kind}"):] if f"CLOSED {kind}" in what else []
+            check(f"{kind} window: the script goes on with the game", "GAME tap" in after, str(after[:4]))
+            # The words may be read only once the window is closed, which takes its time here.
+            # A letter may be misread ("renmaining").
+            def told():
+                said = script_log()
+                quoted = re.findall(r'"([^"\n]+)"', said)
+                return "goes on" in said and "Pressed" in said and all(
+                    any(difflib.SequenceMatcher(None, t.lower(), q.lower()).ratio() >= 0.85 for q in quoted) for t in (words, good))
+            wait_for(told, 60)
+            check(f"{kind} window: the log says what it was and what was pressed", told(), script_log()[-400:])
+            if kind == "battery":
+                # Reading takes long on a busy phone, so the button is pressed first.
+                noticed = watch_log()
+                press_at = noticed.find("pressing the window's button")
+                check("and before its words are read", 0 <= press_at < noticed.find("it said"), noticed[-400:])
+            log(f"how the {kind} window was noticed: " + " | ".join(
+                l for l in watch_log().splitlines() if "window" in l or "press" in l or "dim" in l or "said" in l)[-600:])
+        # Buttons that take no touches: Back closes it.
+        what = [w for _, w in popup_events("deaf", 30, until="CLOSED deaf")]
+        check("a window whose buttons do not answer is closed with Back", "CLOSED deaf" in what, str(what[-6:]))
+        # The game's own window is the script's business.
+        show_popup("own")
+        time.sleep(1)
+        shot = screenshot("16-own-window")
+        thumbnail(shot, "own-window")
+        # (The first touches after the screen went dim may wait for the emulator to read it.)
+        popup_events("own", 1)
+        wait_for(lambda: [w for _, w in popup_log()].count("CARD tap") >= 5, 45)
+        what = [w for _, w in popup_log()]
+        check("a window of the game itself is left alone", "OPEN own" in what and not any(w.startswith("PRESSED") for w in what)
+              and "CLOSED own" not in what, str(what[-6:]))
+        check("and the script's touches still reach it", what.count("CARD tap") >= 5, f"{what.count('CARD tap')} touches")
+        check("the script over the game stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+
+        # Switched off, everything stays as the phone does it.
+        off = main_find("blockNotifyOffButton")
+        if check("the option can be switched off", bool(off)):
+            tap(*off[1])
+            time.sleep(1)
+            if popup_run(con, bubble, console):
+                popup_events("battery", 8)
+                wait_for(lambda: [w for _, w in popup_log()].count("CARD tap") >= 5, 45)
+                what = [w for _, w in popup_log()]
+                shot = screenshot("16-battery-window")
+                thumbnail(shot, "battery-window", force=True)
+                check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what
+                      and what.count("CARD tap") >= 5, str(what[-6:]))
+            check("the script without the option stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+            on = main_find("blockNotifyOnButton")
+            if check("the option can be switched on again", bool(on)):
+                tap(*on[1])
+                time.sleep(1)
+    finally:
+        if not ("■" in script_log() or "✓" in script_log()):
+            stop_in_console(con, bubble, console)
+        adb("uninstall", POPUP_PKG)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
 
 
 def main():
@@ -1739,6 +1891,9 @@ def main():
 
     # --- notifications blocked while a script runs ---------------------------------------------------
     block_notifications(con, bubble, console)
+
+    # --- windows the phone puts over the game while a script runs --------------------------------------
+    phone_popups(con, bubble, console)
 
     # --- with the one-time permission, Touch control switches itself back on -------------------------
     sh(f"pm grant {PKG} {WRITE_SECURE}")
