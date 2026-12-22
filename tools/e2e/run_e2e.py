@@ -395,6 +395,20 @@ def focus_info():
     return " | ".join(l.strip() for l in dump.splitlines() if re.search(r"mCurrentFocus|mFocusedApp", l))
 
 
+def uncover_app():
+    """Closes the console if it is open over the app, where it would get the taps meant for the app: a
+    run that is over almost at once brings it back a while later. True if it was."""
+    if not find_console():
+        return False
+    log(f"the console is open over the app: closing it; windows: {overlay_windows()}")
+    for _ in range(3):
+        close_console()
+        time.sleep(1)
+        if not find_console():
+            return True
+    return True
+
+
 def share_script(text):
     """Sends [text] to the app the way "Share" from another app does, and accepts it there."""
     assert all(32 <= ord(c) < 127 for c in text), "ASCII only"
@@ -418,6 +432,7 @@ def share_script(text):
         time.sleep(2)
     if not load:
         return False
+    uncover_app()
     tap(*load[1])
     # Until the app has asked (the console's current text is not saved in a project, so it asks before
     # replacing it) or has taken the script, which puts the button away: a slow emulator takes a while.
@@ -437,7 +452,10 @@ def share_script(text):
         elif not load and f'resource-id="{PKG}:id/' in xml:
             taken = True
         else:
-            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}")
+            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}; windows: {overlay_windows()}")
+            # Only when the tap went to the console: a button that takes no notice of a tap is a fault.
+            if load and uncover_app():
+                tap(*load[1])
         if taken:
             break
     if not taken:
@@ -1291,6 +1309,7 @@ def phone_popups(con, bubble, console):
     if not check("the stand-in game is built", os.path.exists(POPUP_APK), POPUP_APK):
         return
     adb("install", "-r", POPUP_APK)
+    sh("setprop log.tag.RpaWatch DEBUG")  # the watch then also logs what it read from the screen
     try:
         if not check("script shared for the run with pop-ups", share_script(POPUP_SCRIPT)) or not popup_run(con, bubble, console):
             return
@@ -1306,7 +1325,9 @@ def phone_popups(con, bubble, console):
             opened = next((t for t, w in events if w == f"OPEN {kind}"), None)
             pressed = next((t for t, w in events if w == f"PRESSED {good}"), None)
             took = f"{pressed - opened:.1f} s after it opened" if opened and pressed else str(what[-8:])
-            check(f"{kind} window: closed with {good}", pressed is not None, took)
+            if not check(f"{kind} window: closed with {good}", pressed is not None, took):
+                thumbnail(screenshot(f"16-{kind}-not-closed"), f"{kind}-not-closed", width=300, force=True)
+                log("what was read: " + adb("logcat", "-d", "-v", "time", "-s", "RpaWatch:D", "RpaOcr:W")[-5000:])
             if bad:
                 check(f"{kind} window: {bad} is never pressed", f"PRESSED {bad}" not in what, str(what[-8:]))
             if kind == "battery":
@@ -1368,6 +1389,7 @@ def phone_popups(con, bubble, console):
     finally:
         if not ("■" in script_log() or "✓" in script_log()):
             stop_in_console(con, bubble, console)
+        sh("setprop log.tag.RpaWatch INFO")
         adb("uninstall", POPUP_PKG)
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1)
@@ -1446,7 +1468,8 @@ def notification_text(con, console):
             return
         tap(*on[1])
         time.sleep(1)
-        said = node(ui_dump(), rid="noteTextText")
+        # It may be just below the edge of the screen.
+        said = main_find("noteTextText")
         check("it says that notifications stay readable", bool(said and said[0].get("text", "").startswith("On:")), str(said)[:200])
         if not check("the console starts with the option on", bool(console_from_main())):
             return

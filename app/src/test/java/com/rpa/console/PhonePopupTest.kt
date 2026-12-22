@@ -116,6 +116,20 @@ class PhonePopupTest {
     }
 
     @Test
+    fun twoButtonsReadAsOneLineAreToldApart() {
+        val m = PhonePopup.findByWords(listOf(line("Turn on Battery Saver?", 100, 1000), line("NO THANKS TURN ON", 500, 1250)), 2400)
+        assertEquals("NO THANKS", m!!.label)
+        // The middle of its own two words, not of the line: that would be between the buttons.
+        assertEquals(595, m.x)
+        assertEquals(1275, m.y)
+        // The label of two words before the single one beside it, which may do something.
+        val ok = PhonePopup.findByWords(listOf(line("Turn on Battery Saver?", 100, 1000), line("NOT NOW OK", 500, 1250)), 2400)
+        assertEquals("NOT NOW", ok!!.label)
+        val later = PhonePopup.findByWords(listOf(line("System update available", 100, 1000), line("Remind me later Install now", 100, 1250)), 2400)
+        assertEquals("Remind me later", later!!.label)
+    }
+
+    @Test
     fun ordinaryWordsAreNot() {
         assertNull("no known message", PhonePopup.findByWords(listOf(line("Finish game?", 100, 1000), line("Cancel", 400, 1300)), 2400))
         assertNull("no harmless button", PhonePopup.findByWords(listOf(line("Battery is low", 100, 1000), line("Turn on", 400, 1300)), 2400))
