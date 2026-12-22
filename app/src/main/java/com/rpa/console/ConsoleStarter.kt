@@ -25,11 +25,13 @@ object ConsoleStarter {
         } else {
             manager.createScreenCaptureIntent()
         }
+        NotificationText.beforeSharing(activity)
         return try {
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, REQUEST_CAPTURE)
             true
         } catch (e: ActivityNotFoundException) {
+            NotificationText.end(activity)
             Toast.makeText(activity, "This device does not support screen sharing", Toast.LENGTH_LONG).show()
             false
         }
@@ -43,9 +45,12 @@ object ConsoleStarter {
         if (requestCode != REQUEST_CAPTURE) return false
         if (resultCode != Activity.RESULT_OK || data == null) {
             ConsoleService.dropNote()
+            NotificationText.end(activity)
             Toast.makeText(activity, R.string.capture_denied, Toast.LENGTH_LONG).show()
             return true
         }
+        // Again, in case the answer took so long that it was put back.
+        NotificationText.beforeSharing(activity)
         activity.startForegroundService(ConsoleService.startIntent(activity, resultCode, data))
         activity.moveTaskToBack(true)
         return true

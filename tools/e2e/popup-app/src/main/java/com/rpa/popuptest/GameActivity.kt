@@ -3,6 +3,9 @@ package com.rpa.popuptest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
@@ -28,6 +31,10 @@ import android.widget.TextView
  * battery: the low battery window of a Xiaomi phone, in its colours and proportions; deaf: the same,
  * but its buttons take no touches; single: one with a single blue button; stock: a plain Android
  * message; own: a window of the game itself. What is touched goes to the log (tag RpaPopupTest).
+ *
+ *     am start -n com.rpa.popuptest/.GameActivity --es note words
+ *
+ * posts an ordinary notification that says so.
  */
 class GameActivity : Activity() {
     private var dialog: Dialog? = null
@@ -74,6 +81,7 @@ class GameActivity : Activity() {
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
         dialog = null
+        intent.getStringExtra("note")?.let { postNote(it) }
         val kind = intent.getStringExtra("popup") ?: return
         val d = when (kind) {
             "stock" -> AlertDialog.Builder(this)
@@ -94,6 +102,14 @@ class GameActivity : Activity() {
         dialog = d
         d.show()
         note("OPEN $kind")
+    }
+
+    private fun postNote(words: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("notes", "Notes", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.notify(1, Notification.Builder(this, "notes").setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("Note").setContentText(words).build())
+        note("NOTE posted")
     }
 
     /** A card at the bottom of the screen with one or two buttons, measured on a Redmi Note 15. */

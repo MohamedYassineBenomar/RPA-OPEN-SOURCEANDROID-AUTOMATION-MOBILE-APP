@@ -178,6 +178,30 @@ object PhonePopup {
     fun isHarmless(label: String): Boolean = StuckMessage.letters(label) in LABELS
 
     /**
+     * What may be a button's label in [line]: the whole line, and, as two buttons side by side can be
+     * read as one line ("NO THANKS TURN ON"), each run of words next to each other in it. A single
+     * word only of a very short line: in a sentence it would mean nothing.
+     */
+    private fun labelsIn(line: Text): List<Text> {
+        val words = line.words
+        if (words.size !in 2..MAX_LABEL_LINE) return listOf(line)
+        val found = arrayListOf(line)
+        for (from in words.indices) {
+            for (to in from until words.size) {
+                if (from == to) {
+                    if (words.size <= MAX_SHORT_LINE) found.add(words[from])
+                    continue
+                }
+                val run = words.subList(from, to + 1)
+                val x = run.minOf { it.x }
+                val y = run.minOf { it.y }
+                found.add(Text(run.joinToString(" ") { it.text }, x, y, run.maxOf { it.x + it.w } - x, run.maxOf { it.y + it.h } - y))
+            }
+        }
+        return found
+    }
+
+    /**
      * Looks for a known message of the phone among the [lines] read from the screen: words only the
      * phone would use, and below them, not far, a button that only closes the message.
      */
@@ -190,7 +214,7 @@ object PhonePopup {
             for (line in lines) {
                 val gap = line.y - title.y
                 if (gap <= 0 || gap > screenH * MAX_BELOW) continue
-                for (part in listOf(line) + (if (line.words.size in 2..4) line.words else emptyList())) {
+                for (part in labelsIn(line)) {
                     val rank = LABELS.indexOf(StuckMessage.letters(part.text))
                     if (rank in 0 until bestRank) {
                         best = part
@@ -239,6 +263,10 @@ object PhonePopup {
 
     /** A message's button is at most this share of the screen's height below its words. */
     private const val MAX_BELOW = 0.45
+
+    /** Two labels read as one line have at most this many words; of so few, one word can be a label. */
+    private const val MAX_LABEL_LINE = 6
+    private const val MAX_SHORT_LINE = 4
 
     /** Words of the phone's own messages, as [StuckMessage.letters]. */
     private val PHRASES = listOf(

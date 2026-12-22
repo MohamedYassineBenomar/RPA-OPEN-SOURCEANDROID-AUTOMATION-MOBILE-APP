@@ -395,6 +395,20 @@ def focus_info():
     return " | ".join(l.strip() for l in dump.splitlines() if re.search(r"mCurrentFocus|mFocusedApp", l))
 
 
+def uncover_app():
+    """Closes the console if it is open over the app, where it would get the taps meant for the app: a
+    run that is over almost at once brings it back a while later. True if it was."""
+    if not find_console():
+        return False
+    log(f"the console is open over the app: closing it; windows: {overlay_windows()}")
+    for _ in range(3):
+        close_console()
+        time.sleep(1)
+        if not find_console():
+            return True
+    return True
+
+
 def share_script(text):
     """Sends [text] to the app the way "Share" from another app does, and accepts it there."""
     assert all(32 <= ord(c) < 127 for c in text), "ASCII only"
@@ -418,6 +432,7 @@ def share_script(text):
         time.sleep(2)
     if not load:
         return False
+    uncover_app()
     tap(*load[1])
     # Until the app has asked (the console's current text is not saved in a project, so it asks before
     # replacing it) or has taken the script, which puts the button away: a slow emulator takes a while.
@@ -437,7 +452,10 @@ def share_script(text):
         elif not load and f'resource-id="{PKG}:id/' in xml:
             taken = True
         else:
-            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}")
+            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}; windows: {overlay_windows()}")
+            # Only when the tap went to the console: a button that takes no notice of a tap is a fault.
+            if load and uncover_app():
+                tap(*load[1])
         if taken:
             break
     if not taken:
@@ -863,13 +881,17 @@ def stuck_message_showing():
     return bool(re.search(r"Window\{[^}]*Application Not Responding[^}]*\}", sh("dumpsys window windows")))
 
 
-def tap_console(con, learned, rid):
-    """Taps one of the console's controls where it is now (the console may have been moved since)."""
+def tap_console(con, learned, rid, ms=0):
+    """Taps one of the console's controls where it is now (the console may have been moved since), or
+    keeps it pressed for [ms]."""
     x, y = con.pos[rid]
     now = find_console()
     if now and learned:
         x, y = x + now[0] - learned[0], y + now[1] - learned[1]
-    tap(x, y)
+    if ms:
+        sh(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {ms}")
+    else:
+        tap(x, y)
 
 
 def press_keys_at_frozen_app():
@@ -1171,10 +1193,10 @@ def start_in_console(con, bubble, console, marker):
     return wait_log(marker, 20)
 
 
-def stop_in_console(con, bubble, console):
+def stop_in_console(con, bubble, console, ms=0):
     if open_console(bubble):
         time.sleep(1)
-        tap_console(con, console, "btnStop")
+        tap_console(con, console, "btnStop", ms)
         wait_for(lambda: "■" in script_log() or "✓" in script_log(), 10)
     close_console(bubble)
     return "■" in script_log() or "✓" in script_log()
@@ -1291,6 +1313,7 @@ def phone_popups(con, bubble, console):
     if not check("the stand-in game is built", os.path.exists(POPUP_APK), POPUP_APK):
         return
     adb("install", "-r", POPUP_APK)
+    sh("setprop log.tag.RpaWatch DEBUG")  # the watch then also logs what it read from the screen
     try:
         if not check("script shared for the run with pop-ups", share_script(POPUP_SCRIPT)) or not popup_run(con, bubble, console):
             return
@@ -1306,7 +1329,9 @@ def phone_popups(con, bubble, console):
             opened = next((t for t, w in events if w == f"OPEN {kind}"), None)
             pressed = next((t for t, w in events if w == f"PRESSED {good}"), None)
             took = f"{pressed - opened:.1f} s after it opened" if opened and pressed else str(what[-8:])
-            check(f"{kind} window: closed with {good}", pressed is not None, took)
+            if not check(f"{kind} window: closed with {good}", pressed is not None, took):
+                thumbnail(screenshot(f"16-{kind}-not-closed"), f"{kind}-not-closed", width=300, force=True)
+                log("what was read: " + adb("logcat", "-d", "-v", "time", "-s", "RpaWatch:D", "RpaOcr:W")[-5000:])
             if bad:
                 check(f"{kind} window: {bad} is never pressed", f"PRESSED {bad}" not in what, str(what[-8:]))
             if kind == "battery":
@@ -1360,7 +1385,9 @@ def phone_popups(con, bubble, console):
                 thumbnail(shot, "battery-window", force=True)
                 check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what
                       and what.count("CARD tap") >= 5, str(what[-6:]))
-            check("the script without the option stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+            # Pressed for longer than the script's touches are apart: each of them cancels the press.
+            check("the script without the option stops when asked, though it touches the screen during the press",
+                  stop_in_console(con, bubble, console, ms=1500), script_log()[-200:])
             on = main_find("blockNotifyOnButton")
             if check("the option can be switched on again", bool(on)):
                 tap(*on[1])
@@ -1368,6 +1395,128 @@ def phone_popups(con, bubble, console):
     finally:
         if not ("■" in script_log() or "✓" in script_log()):
             stop_in_console(con, bubble, console)
+        sh("setprop log.tag.RpaWatch INFO")
+        adb("uninstall", POPUP_PKG)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+
+
+NOTE_SETTING = "disable_screen_share_protections_for_apps_and_notifications"
+NOTE_WORDS = "Parcel 4711 is at the door"
+
+
+def note_setting():
+    return sh(f"settings get global {NOTE_SETTING}").strip()
+
+
+def shade_texts(name=None):
+    """What the notification shade shows; nothing if it does not open."""
+    texts = []
+    for _ in range(5):
+        sh("cmd statusbar expand-notifications")
+        time.sleep(2)
+        xml = ui_dump()
+        # On a slow emulator the Home key pressed before may only now close it again.
+        if 'package="com.android.systemui"' in xml:
+            texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)]
+            break
+        log(f"the notification shade is not open yet; focus: {focus_info()}")
+    if name:
+        screenshot(name)
+    sh("cmd statusbar collapse")
+    time.sleep(1)
+    return texts
+
+
+def console_from_main():
+    """Starts the console with the main screen's button; its icon, or None."""
+    play = node(main_screen(), rid="playButton")
+    if not play:
+        return None
+    tap(*play[1])
+    return wait_for(find_bubble, 25)
+
+
+def exit_console(con, console):
+    """Closes the console completely: its close button, twice."""
+    open_console(find_bubble())
+    time.sleep(1)
+    tap_console(con, console, "btnExit")
+    time.sleep(0.7)
+    tap_console(con, console, "btnExit")
+    return bool(wait_for(lambda: not find_bubble(), 10))
+
+
+def notification_text(con, console):
+    """Android 15 and later hide what other apps' notifications say while the screen is shared, which
+    it is while the console is open: they stay readable, and the phone's own setting comes back."""
+    if int(sh("getprop ro.build.version.sdk").strip() or 0) < 35:
+        log("this Android does not hide what notifications say while the screen is shared")
+        return
+    adb("install", "-r", "-g", POPUP_APK)
+    sh(f"settings delete global {NOTE_SETTING}")
+    try:
+        sh(f"am start -n {POPUP_PKG}/.GameActivity --es note {shlex.quote(NOTE_WORDS)}")
+        time.sleep(1.5)
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts()
+        if not check("with the console closed, a notification says what it says", NOTE_WORDS in shown, str(shown)[:400]):
+            return
+
+        off = main_find("noteTextOffButton")
+        if not check("the main screen offers to keep notifications readable", bool(off)):
+            return
+        tap(*off[1])
+        time.sleep(1)
+        if not check("the console starts with the option off", bool(console_from_main())):
+            return
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts("17-note-hidden")
+        check("with the option off, Android hides it while the console is open",
+              "Popup test" in shown and NOTE_WORDS not in shown, str(shown)[:400])
+        check("the phone's setting is not touched then", note_setting() in ("null", "0"), note_setting())
+        check("the console closes", exit_console(con, console), str(overlay_windows()))
+
+        on = main_find("noteTextOnButton")
+        if not check("the option can be switched on", bool(on)):
+            return
+        tap(*on[1])
+        time.sleep(1)
+        # It may be just below the edge of the screen.
+        said = main_find("noteTextText")
+        check("it says that notifications stay readable", bool(said and said[0].get("text", "").startswith("On:")), str(said)[:200])
+        if not check("the console starts with the option on", bool(console_from_main())):
+            return
+        log(f"the phone's setting right after the start: {note_setting()}")
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts("17-note-shown")
+        check("a notification stays readable while the console is open", NOTE_WORDS in shown, str(shown)[:400])
+        back = wait_for(lambda: note_setting() in ("null", "0"), 20)
+        check("the phone's own setting is back a few seconds later", bool(back), note_setting())
+        # One that comes later on, too.
+        later = NOTE_WORDS.replace("4711", "4712")
+        sh(f"am start -n {POPUP_PKG}/.GameActivity --es note {shlex.quote(later)}")
+        time.sleep(1.5)
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts()
+        check("and so does one that comes after that", later in shown, str(shown)[:400])
+        check("the console closes again", exit_console(con, console), str(overlay_windows()))
+
+        # Closed by the phone in those few seconds: put back the next time the app opens.
+        started = console_from_main()
+        TOUCH_EXPECTED[0] = False
+        sh(f"am force-stop {PKG}")
+        left = note_setting()
+        sh(f"am start -W -n {PKG}/.MainActivity")
+        back = wait_for(lambda: note_setting() in ("null", "0"), 15)
+        check("closed right after the start, the app puts the phone's setting back when it opens again",
+              bool(started and back), f"{left} when it was closed, then {note_setting()}")
+        TOUCH_EXPECTED[0] = bool(wait_for(touch_service_bound, 20))
+        check("Touch control is on again after that", TOUCH_EXPECTED[0], focus_info())
+    finally:
+        log("notification text: " + " | ".join(adb("logcat", "-d", "-v", "raw", "-s", "RpaNoteText:I", "SNPC:W").splitlines()[-12:])[-900:])
+        sh("cmd statusbar collapse")
+        sh(f"settings delete global {NOTE_SETTING}")
         adb("uninstall", POPUP_PKG)
         sh("input keyevent KEYCODE_HOME")
         time.sleep(1)
@@ -1486,7 +1635,12 @@ def main():
     if check("script shared from another app is accepted", share_script(MAIN_SCRIPT)):
         press_run(con, bubble)
         time.sleep(2.2)
-        shot = screenshot("06-running")
+        # A fresh emulator may take a while longer until the text is there; it stays for some seconds.
+        for _ in range(4):
+            shot = screenshot("06-running")
+            if pixel(shot, 204, 704) == (255, 128, 0):
+                break
+            time.sleep(0.4)
         check("console folds away when the script starts", find_console() is None)
         try:
             check("on-screen text is drawn where the script asked", pixel(shot, 204, 704) == (255, 128, 0), str(pixel(shot, 204, 704)))
@@ -1938,6 +2092,9 @@ def main():
     text = html.unescape(auto[0].get("text", "")) if auto else ""
     check("the main screen says Touch control switches back on by itself", "by itself" in text, text[:160])
     screenshot("13-auto-touch")
+
+    # --- what notifications say while the console is open -------------------------------------------
+    notification_text(con, console)
 
     # --- the same one-time setup without a computer: pairing with wireless debugging -----------------
     if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 31:

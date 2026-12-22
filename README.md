@@ -266,6 +266,25 @@ off. If the app is closed while a script runs, the phone stays in Do Not Disturb
 opens again (or until you switch Do Not Disturb off in the quick settings): it then puts your own
 setting back by itself.
 
+### Notification text while the console is open
+
+From Android 15 on, the phone hides what other apps' notifications say (*You have a new message*)
+for as long as an app can see the whole screen. The console can from its start until you close it,
+also while no script runs. With **Notification text while the console is open** on the main screen
+(on by default, Android 15 and later) notifications stay readable.
+
+It needs the same one-time setup as
+[Touch control that switches itself back on](#touch-control-that-switches-itself-back-on). When the
+console starts, RPA Console switches on the phone's developer option *Disable screen share
+protections* and puts it back about eight seconds later, because Android looks at it only at that
+moment: screen sharing by any other app stays protected. If you have switched that option on
+yourself, it is left as it is; that also works without the setup.
+
+If the notification shade is open while a script takes screenshots or the screen is recorded, the
+text is in those pictures too. While a script runs with
+[Notifications and pop-ups while a script runs](#notifications-and-pop-ups-while-a-script-runs) on,
+notifications do not show at all.
+
 ### Screen recording
 
 On the main screen, **Screen recording** can record the screen automatically into a video, saved
@@ -322,6 +341,8 @@ updates in a loop is redrawn only when it actually changes.
 - **Notifications still pop up while a script runs** — switch **Notifications and pop-ups while a script runs**
   on, and give RPA Console Do Not Disturb access; see
   [Notifications and pop-ups while a script runs](#notifications-and-pop-ups-while-a-script-runs).
+- **Notifications only say "You have a new message" while the console is open** — see
+  [Notification text while the console is open](#notification-text-while-the-console-is-open).
 - **A script reads wrong colours** — something is covering that part of the screen: the floating
   icon, the console, or a label the script drew itself.
 
@@ -391,7 +412,7 @@ Needs JDK 17+ and the Android SDK (platform 35). The project has two modules:
   gestures), overlays, OCR (ML Kit's bundled on-device model) and the floating console.
 
 CI (`.github/workflows/build.yml`) builds the APK, runs the tests and, for every pull request,
-drives the built APK end to end on emulators running Android 10, 12, 14 and 16
+drives the built APK end to end on emulators running Android 10, 12, 14, 15 and 16
 (`tools/e2e/run_e2e.py`). Every run keeps the APK as a workflow artifact.
 
 Releases: when a pull request is merged into `main`, CI builds and unit-tests it again and publishes

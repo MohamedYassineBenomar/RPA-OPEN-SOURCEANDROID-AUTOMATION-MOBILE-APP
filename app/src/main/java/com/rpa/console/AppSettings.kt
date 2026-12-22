@@ -62,6 +62,16 @@ object AppSettings {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_BLOCK_NOTIFICATIONS, on).apply()
     }
 
+    private const val KEY_NOTIFICATION_TEXT = "notification_text"
+
+    /** Notifications keep showing what they say while the console is open (see NotificationText). */
+    fun showNotificationText(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_NOTIFICATION_TEXT, true)
+
+    fun setShowNotificationText(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_NOTIFICATION_TEXT, on).apply()
+    }
+
     private const val KEY_AUTO_TOUCH = "auto_touch"
 
     fun autoTouch(context: Context): Boolean =
