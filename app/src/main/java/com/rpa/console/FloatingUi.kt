@@ -717,6 +717,12 @@ class FloatingUi(private val service: ConsoleService) {
 
         btnRun.setOnClickListener { onRun() }
         btnStop.setOnClickListener { service.stopScript() }
+        // Already when the finger comes down: a touch the script sends before it is lifted makes Android
+        // cancel the press, and there would be no click.
+        btnStop.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && running) service.stopScript()
+            false
+        }
         v.findViewById<View>(R.id.btnPaste).setOnClickListener { onPaste(true) }
         btnClear.setOnClickListener { onClear() }
         btnTab.setOnClickListener { setTab(if (tab == Tab.LOG) Tab.SCRIPT else Tab.LOG) }

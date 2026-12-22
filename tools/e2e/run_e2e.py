@@ -881,13 +881,17 @@ def stuck_message_showing():
     return bool(re.search(r"Window\{[^}]*Application Not Responding[^}]*\}", sh("dumpsys window windows")))
 
 
-def tap_console(con, learned, rid):
-    """Taps one of the console's controls where it is now (the console may have been moved since)."""
+def tap_console(con, learned, rid, ms=0):
+    """Taps one of the console's controls where it is now (the console may have been moved since), or
+    keeps it pressed for [ms]."""
     x, y = con.pos[rid]
     now = find_console()
     if now and learned:
         x, y = x + now[0] - learned[0], y + now[1] - learned[1]
-    tap(x, y)
+    if ms:
+        sh(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {ms}")
+    else:
+        tap(x, y)
 
 
 def press_keys_at_frozen_app():
@@ -1189,10 +1193,10 @@ def start_in_console(con, bubble, console, marker):
     return wait_log(marker, 20)
 
 
-def stop_in_console(con, bubble, console):
+def stop_in_console(con, bubble, console, ms=0):
     if open_console(bubble):
         time.sleep(1)
-        tap_console(con, console, "btnStop")
+        tap_console(con, console, "btnStop", ms)
         wait_for(lambda: "■" in script_log() or "✓" in script_log(), 10)
     close_console(bubble)
     return "■" in script_log() or "✓" in script_log()
@@ -1381,7 +1385,9 @@ def phone_popups(con, bubble, console):
                 thumbnail(shot, "battery-window", force=True)
                 check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what
                       and what.count("CARD tap") >= 5, str(what[-6:]))
-            check("the script without the option stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+            # Pressed for longer than the script's touches are apart: each of them cancels the press.
+            check("the script without the option stops when asked, though it touches the screen during the press",
+                  stop_in_console(con, bubble, console, ms=1500), script_log()[-200:])
             on = main_find("blockNotifyOnButton")
             if check("the option can be switched on again", bool(on)):
                 tap(*on[1])
@@ -1404,12 +1410,19 @@ def note_setting():
 
 
 def shade_texts(name=None):
-    """What the notification shade shows."""
-    sh("cmd statusbar expand-notifications")
-    time.sleep(2)
+    """What the notification shade shows; nothing if it does not open."""
+    texts = []
+    for _ in range(5):
+        sh("cmd statusbar expand-notifications")
+        time.sleep(2)
+        xml = ui_dump()
+        # On a slow emulator the Home key pressed before may only now close it again.
+        if 'package="com.android.systemui"' in xml:
+            texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)]
+            break
+        log(f"the notification shade is not open yet; focus: {focus_info()}")
     if name:
         screenshot(name)
-    texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
     sh("cmd statusbar collapse")
     time.sleep(1)
     return texts
@@ -1459,7 +1472,8 @@ def notification_text(con, console):
             return
         sh("input keyevent KEYCODE_HOME")
         shown = shade_texts("17-note-hidden")
-        check("with the option off, Android hides it while the console is open", bool(shown) and NOTE_WORDS not in shown, str(shown)[:400])
+        check("with the option off, Android hides it while the console is open",
+              "Popup test" in shown and NOTE_WORDS not in shown, str(shown)[:400])
         check("the phone's setting is not touched then", note_setting() in ("null", "0"), note_setting())
         check("the console closes", exit_console(con, console), str(overlay_windows()))
 
