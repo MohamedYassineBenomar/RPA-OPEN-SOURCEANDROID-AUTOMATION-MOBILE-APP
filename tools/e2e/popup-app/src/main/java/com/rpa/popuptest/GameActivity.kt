@@ -59,7 +59,8 @@ class GameActivity : Activity() {
             // The game's own blue button, as on its pause screen.
             paint.color = Color.rgb(60, 60, 200)
             canvas.drawRoundRect(width * 0.2f, height * 0.62f, width * 0.8f, height * 0.68f, 40f, 40f, paint)
-            postInvalidateOnAnimation()
+            // Often enough never to stand still; more would only keep a slow emulator from its work.
+            postInvalidateDelayed(150)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

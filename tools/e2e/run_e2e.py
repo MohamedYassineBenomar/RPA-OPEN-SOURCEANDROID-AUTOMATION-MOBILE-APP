@@ -174,7 +174,8 @@ def node(xml, rid=None, text_re=None, desc_re=None):
     [rid] is an id of this app ("btnRun") or a full one ("android:id/button1")."""
     full_rid = None if rid is None else (rid if ":id/" in rid else f"{PKG}:id/{rid}")
     for m in re.finditer(r"<node ([^>]*?)/?>", xml):
-        attrs = dict(re.findall(r'([\w:-]+)="([^"]*)"', m.group(1)))
+        # (A value with double quotes in it is written between single ones.)
+        attrs = {k: a or b for k, a, b in re.findall(r"""([\w:-]+)=(?:"([^"]*)"|'([^']*)')""", m.group(1))}
         if full_rid is not None and attrs.get("resource-id") != full_rid:
             continue
         if text_re is not None and not re.search(text_re, html.unescape(attrs.get("text", "")), re.I):
@@ -412,16 +413,29 @@ def share_script(text):
     if not load:
         return False
     tap(*load[1])
-    time.sleep(1.2)
-    # The console's current text is not saved in a project, so the app asks before replacing it.
-    xml = ui_dump()
-    if "Replace the console" in html.unescape(xml):
-        yes = node(xml, rid="android:id/button1")
-        log("app asks before replacing unsaved console text; answering " + (yes[0].get("text", "?") if yes else "nothing found"))
-        if not yes:
-            return False
-        tap(*yes[1])
-        time.sleep(1)
+    # Until the app has asked (the console's current text is not saved in a project, so it asks before
+    # replacing it) or has taken the script, which puts the button away: a slow emulator takes a while.
+    taken = False
+    for _ in range(5):
+        time.sleep(1.2)
+        xml = ui_dump()
+        load = node(xml, rid="importLoadButton")
+        if "Replace the console" in html.unescape(xml):
+            yes = node(xml, rid="android:id/button1")
+            log("app asks before replacing unsaved console text; answering " + (yes[0].get("text", "?") if yes else "nothing found"))
+            if not yes:
+                return False
+            tap(*yes[1])
+            time.sleep(1)
+            taken = True
+        elif not load and f'resource-id="{PKG}:id/' in xml:
+            taken = True
+        else:
+            log(f"the app has not answered to 'Load into console' yet; focus: {focus_info()}")
+        if taken:
+            break
+    if not taken:
+        return False
     sh("input keyevent KEYCODE_HOME")
     time.sleep(1.5)
     return True
@@ -1274,9 +1288,9 @@ def phone_popups(con, bubble, console):
             return
         cases = [
             # kind, button to press, button that must not be pressed, seconds, words in the log
-            ("battery", "Got it", "Battery saver", 10, "battery remaining"),
-            ("single", "Got it", None, 20, "Charging paused"),
-            ("stock", "No thanks", "Turn on", 20, "Turn on Battery Saver"),
+            ("battery", "Got it", "Battery saver", 25, "battery remaining"),
+            ("single", "Got it", None, 45, "Charging paused"),
+            ("stock", "No thanks", "Turn on", 45, "Turn on Battery Saver"),
         ]
         for kind, good, bad, seconds, words in cases:
             events = popup_events(kind, seconds, until=f"CLOSED {kind}")
@@ -1292,24 +1306,34 @@ def phone_popups(con, bubble, console):
                 check("the script's touches wait while it is up", what.count("CARD tap") <= 1, f"{what.count('CARD tap')} on the window")
             after = what[what.index(f"CLOSED {kind}"):] if f"CLOSED {kind}" in what else []
             check(f"{kind} window: the script goes on with the game", "GAME tap" in after, str(after[:4]))
-            said = script_log()
-            check(f"{kind} window: the log says what it was and what was pressed",
-                  all(re.search(t.replace(" ", r"\s*"), said, re.I) for t in (words, f'Pressed "{good}"')) and "goes on" in said,
-                  said[-400:])
+            # The words may be read only once the window is closed, which takes its time here.
+            def told():
+                said = script_log()
+                return all(re.search(t.replace(" ", r"\s*"), said, re.I) for t in (words, f'Pressed "{good}"')) and "goes on" in said
+            wait_for(told, 60)
+            check(f"{kind} window: the log says what it was and what was pressed", told(), script_log()[-400:])
+            if kind == "battery":
+                # Reading takes long on a busy phone, so the button is pressed first.
+                noticed = watch_log()
+                press_at = noticed.find("pressing the window's button")
+                check("and before its words are read", 0 <= press_at < noticed.find("it said"), noticed[-400:])
             log(f"how the {kind} window was noticed: " + " | ".join(
-                l for l in watch_log().splitlines() if "window" in l or "pressed" in l or "dim" in l)[-600:])
+                l for l in watch_log().splitlines() if "window" in l or "press" in l or "dim" in l or "said" in l)[-600:])
         # Buttons that take no touches: Back closes it.
-        what = [w for _, w in popup_events("deaf", 20, until="CLOSED deaf")]
+        what = [w for _, w in popup_events("deaf", 30, until="CLOSED deaf")]
         check("a window whose buttons do not answer is closed with Back", "CLOSED deaf" in what, str(what[-6:]))
         # The game's own window is the script's business.
         show_popup("own")
         time.sleep(1)
         shot = screenshot("16-own-window")
         thumbnail(shot, "own-window")
-        what = [w for _, w in popup_events("own", 8)]
+        # (The first touches after the screen went dim may wait for the emulator to read it.)
+        popup_events("own", 1)
+        wait_for(lambda: [w for _, w in popup_log()].count("CARD tap") >= 5, 45)
+        what = [w for _, w in popup_log()]
         check("a window of the game itself is left alone", "OPEN own" in what and not any(w.startswith("PRESSED") for w in what)
               and "CLOSED own" not in what, str(what[-6:]))
-        check("and the script's touches still reach it", what.count("CARD tap") >= 5, f"{what.count('CARD tap')} touches in 8 s")
+        check("and the script's touches still reach it", what.count("CARD tap") >= 5, f"{what.count('CARD tap')} touches")
         check("the script over the game stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
 
         # Switched off, everything stays as the phone does it.
@@ -1318,7 +1342,9 @@ def phone_popups(con, bubble, console):
             tap(*off[1])
             time.sleep(1)
             if popup_run(con, bubble, console):
-                what = [w for _, w in popup_events("battery", 8)]
+                popup_events("battery", 8)
+                wait_for(lambda: [w for _, w in popup_log()].count("CARD tap") >= 5, 45)
+                what = [w for _, w in popup_log()]
                 shot = screenshot("16-battery-window")
                 thumbnail(shot, "battery-window", force=True)
                 check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what

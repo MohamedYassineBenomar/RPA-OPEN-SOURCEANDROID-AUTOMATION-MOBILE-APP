@@ -10,7 +10,6 @@ import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -22,8 +21,6 @@ import com.rpa.engine.ScriptError
 import com.rpa.engine.ScriptHost
 import com.rpa.engine.StopSignal
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** Connects the script engine to the real phone: screen pixels, touches, overlays, text recognition. */
 class AndroidHost(

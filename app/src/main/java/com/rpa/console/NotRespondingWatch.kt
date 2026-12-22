@@ -3,6 +3,7 @@ package com.rpa.console
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.os.Handler
 import android.os.HandlerThread
@@ -10,6 +11,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Looks after Android's "isn't responding" message while a script runs, and closes other windows the
@@ -27,7 +29,9 @@ import java.util.Locale
  *
  * Other windows of the phone are noticed by their looks, which costs next to nothing: once a second
  * and right before each of the script's touches. The script's touches are held, the button that only
- * closes the window is pressed (never the one that does something), and the script goes on.
+ * closes the window is pressed (never the one that does something), and the script goes on. What the
+ * window said is read afterwards, for the log: reading takes long while a game keeps the phone busy.
+ * For the same reason this has a thread of its own, which never waits for a reading.
  *
  * Nothing here looks into or talks to the app under the script, and the touch service is not asked
  * for anything new: the message is found in the screen's picture, which the script reads anyway.
@@ -49,6 +53,10 @@ class NotRespondingWatch(
     private val app = context.applicationContext
     private val thread = HandlerThread("rpa-watch", Process.THREAD_PRIORITY_BACKGROUND)
     private lateinit var handler: Handler
+
+    /** Closes the phone's own sheets. Used only when [closePopups] is set. */
+    private val sheetThread = HandlerThread("rpa-sheet")
+    private lateinit var sheetHandler: Handler
     private val lock = Object()
 
     private val phrases: List<String>
@@ -58,8 +66,11 @@ class NotRespondingWatch(
     private var running = false
     private var showing = false
 
-    /** Touches are held because of another window of the phone. */
+    /** Touches are held because of another window of the phone, which is read before it is closed. */
     private var popup = false
+
+    /** Touches are held because of the phone's own sheet, which is closed by its looks. */
+    private var sheetUp = false
 
     // Only on this watch's thread.
     private var shownAt = 0L
@@ -73,18 +84,34 @@ class NotRespondingWatch(
     private var toldNoButton = false
     private var unread = 0
 
-    // The window of the phone being closed. Only on this watch's thread.
+    /** A window being closed: where its button is, and what was done about it. */
+    private class Closing {
+        var x = -1
+        var y = -1
+        var presses = 0
+        var pressAt = 0L
+        var back = false
+
+        /** The window as it was when its button was first pressed, to be read once it is closed. */
+        var shot: Bitmap? = null
+        var shotAt = 0L
+    }
+
+    // Only on this watch's thread.
     private var popupTold = false
-    private var popupPresses = 0
-    private var popupPressAt = 0L
-    private var popupX = -1
-    private var popupY = -1
-    private var popupBack = false
-    private var popupsClosed = 0
-    private var popupLeftIsSheet = false
+    private var byWords = Closing()
+
+    /** Only on the sheets' thread. */
+    private var byLooks = Closing()
+
+    private val popupsClosed = AtomicInteger()
+
+    /** Whether the phone's sheet is closed before its words are read (not once Wait is not to be pressed). */
+    @Volatile private var closeAtOnce = pressWait
 
     /** The window on screen could not be closed (or too many came): it is left to the user. */
     @Volatile private var popupLeft = false
+    @Volatile private var popupLeftIsSheet = false
 
     // How light the screen was at a few points before the script's last touch. Only on the script's thread.
     private val gridXs = IntArray(POINTS)
@@ -139,6 +166,11 @@ class NotRespondingWatch(
         thread.start()
         handler = Handler(thread.looper)
         handler.postDelayed(tick, TICK_MS)
+        if (closePopups) {
+            sheetThread.start()
+            sheetHandler = Handler(sheetThread.looper)
+            sheetHandler.postDelayed(sheetTick, TICK_MS)
+        }
     }
 
     /** The script has ended: touches waiting for the message are let go. Main thread. */
@@ -148,17 +180,55 @@ class NotRespondingWatch(
             running = false
             showing = false
             popup = false
+            sheetUp = false
             lock.notifyAll()
         }
         handler.removeCallbacksAndMessages(null)
         thread.quitSafely()
+        if (closePopups) {
+            sheetHandler.removeCallbacksAndMessages(null)
+            sheetThread.quitSafely()
+        }
     }
 
     /** Shortly after Wait was pressed: has the message gone? */
     private val afterPress = Runnable { if (isRunning()) look("after pressing Wait") }
 
     /** Another window of the phone is up, or was a moment ago: what now? */
-    private val popupLook = Runnable { if (isRunning() && isPopup()) look("a window of the phone is over the app") }
+    private val popupLook = Runnable {
+        if (!isRunning() || !isPopup()) return@Runnable
+        // The script waits for this: not at the leisurely pace of the rest (see popupForget).
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+        look("a window of the phone is over the app")
+    }
+
+    /** Once a second: has the phone put its sheet over the app? */
+    private val sheetTick: Runnable = object : Runnable {
+        override fun run() {
+            if (!isRunning()) return
+            try {
+                if (sheetNow() == null) {
+                    if (popupLeftIsSheet) popupLeft = false
+                } else if (!popupLeft) {
+                    hold()
+                }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "sheet check failed", e)
+            }
+            sheetHandler.postDelayed(this, TICK_MS)
+        }
+    }
+
+    /** The phone's sheet is up, or was a moment ago: what now? */
+    private val sheetLook = Runnable {
+        if (!isRunning()) return@Runnable
+        try {
+            closeSheet()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not close the window", e)
+            letGo()
+        }
+    }
 
     /** A script's touch is waiting to hear whether the message has come up. */
     private val beforeTouch = Runnable {
@@ -181,6 +251,8 @@ class NotRespondingWatch(
     private fun isShowing(): Boolean = synchronized(lock) { showing }
 
     private fun isPopup(): Boolean = synchronized(lock) { popup }
+
+    private fun isSheetUp(): Boolean = synchronized(lock) { sheetUp }
 
     /** The phone's own sheet, if one is on screen right now. Any thread. */
     private fun sheetNow(): PhonePopup.Sheet? =
@@ -238,14 +310,15 @@ class NotRespondingWatch(
     @Throws(InterruptedException::class)
     fun awaitClear() {
         val until = SystemClock.uptimeMillis() + HOLD_MAX_MS
-        if (!isShowing() && !isPopup() && !holdForSheet() && wentDim()) {
+        if (!isShowing() && !isPopup() && !isSheetUp() && !holdForSheet() && wentDim()) {
             settle()
-            lookNow()
+            // Now that it has faded in, the phone's sheet is known by its looks: nothing to read.
+            if (!holdForSheet()) lookNow()
         }
         do {
             synchronized(lock) {
-                if ((showing || popup) && running) Log.i(TAG, "a script touch waits for the message to go")
-                while ((showing || popup) && running) {
+                if ((showing || popup || sheetUp) && running) Log.i(TAG, "a script touch waits for the message to go")
+                while ((showing || popup || sheetUp) && running) {
                     val left = until - SystemClock.uptimeMillis()
                     if (left <= 0) return
                     lock.wait(Math.min(left, 250L))
@@ -256,14 +329,26 @@ class NotRespondingWatch(
         } while (holdForSheet())
     }
 
-    /** Holds touches from now on if the phone's own sheet is on screen; false when it is not. Script thread. */
-    private fun holdForSheet(): Boolean {
-        if (!closePopups || popupLeft || sheetNow() == null) return false
+    /** Holds touches from now on if the phone's own sheet is on screen; false when it is not. Any thread. */
+    private fun holdForSheet(): Boolean = closePopups && !popupLeft && sheetNow() != null && hold()
+
+    /** The phone's own sheet is on screen: holds touches and has it closed. False when the script has ended. */
+    private fun hold(): Boolean {
         synchronized(lock) {
             if (!running) return false
-            popup = true
+            // "Isn't responding" was read on it: touches are held already, and it has its own rules.
+            if (showing) return true
+            if (closeAtOnce) {
+                // Already being closed?
+                if (!sheetUp) {
+                    sheetUp = true
+                    sheetHandler.post(sheetLook)
+                }
+            } else if (!popup) {
+                popup = true
+                handler.post(popupLook)
+            }
         }
-        handler.post(popupLook)
         return true
     }
 
@@ -359,14 +444,11 @@ class NotRespondingWatch(
             if (now - lastLookAt >= (if (now - shownAt < SHOWN_CLOSELY_MS) TICK_MS - 100 else SHOWN_EVERY_MS)) look("the message is up")
             return
         }
-        if (closePopups) {
-            val sheet = sheetNow() != null
-            if (!sheet && popupLeft && popupLeftIsSheet) popupLeft = false
-            if (isPopup() || (sheet && !popupLeft)) {
-                look("a window of the phone is over the app")
-                return
-            }
+        if (isPopup()) {
+            look("a window of the phone is over the app")
+            return
         }
+        if (isSheetUp()) return
         val stamp = capturer.frameStamp()
         if (stamp != 0L && stamp == lastStamp) stillTicks++ else stillTicks = 0
         lastStamp = stamp
@@ -386,29 +468,21 @@ class NotRespondingWatch(
         val shot = capturer.snapshot() ?: return
         val screenH = shot.height
         val sheet = if (closePopups) PhonePopup.findSheet({ x, y -> shot.getPixel(x, y) }, shot.width, shot.height) else null
-        val read = try {
-            ocr.recognize(shot, 0, 0, READ_SIDE.toDouble() / Math.max(shot.width, shot.height))
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "could not read the screen", e)
-            null
+        if (sheet != null && sheet.harmless && closeAtOnce && !popupTold && !popupLeft && !isShowing()) {
+            // Closed first; its words are read afterwards.
+            shot.recycle()
+            hold()
+            return
         }
-        // A reading that did not come back may still be at work on the picture: then it is left alone.
+        val read = readWords(shot)
         if (read == null) {
-            // The phone's sheet is known by its looks: if its words cannot be read, it is closed
-            // without them (but not if it could be the message that is to be left to the user).
-            if (++unread >= MAX_UNREAD && sheet != null && pressWait && !isShowing()) dealWithPopup(sheet, emptyList(), screenH)
+            // Without its words nothing can be done about a window that has to be read first.
+            if (++unread >= MAX_UNREAD && isPopup()) leavePopup(sheet != null, app.getString(R.string.popup_gave_up))
             return
         }
         unread = 0
-        shot.recycle()
-        val blocks = ArrayList<StuckMessage.Text>(read.size)
-        val lines = ArrayList<StuckMessage.Text>()
-        for (b in read) {
-            blocks.add(StuckMessage.Text(b.text, b.x, b.y, b.w, b.h))
-            for (l in b.lines) {
-                lines.add(StuckMessage.Text(l.text, l.x, l.y, l.w, l.h, l.words.map { StuckMessage.Text(it.text, it.x, it.y, it.w, it.h) }))
-            }
-        }
+        val blocks = read.first
+        val lines = read.second
         val found = StuckMessage.find(blocks, lines, phrases, waits, screenH)
         // For finding out why a message was not recognised (off unless asked for with
         // "adb shell setprop log.tag.RpaWatch DEBUG"): what was read from the screen.
@@ -432,6 +506,31 @@ class NotRespondingWatch(
             return
         }
         press(found)
+    }
+
+    /**
+     * The text in [shot], as blocks and as lines, or null when it could not be read. [shot] is not to be
+     * used afterwards.
+     */
+    private fun readWords(shot: Bitmap): Pair<List<StuckMessage.Text>, List<StuckMessage.Text>>? {
+        val read = try {
+            ocr.recognize(shot, 0, 0, READ_SIDE.toDouble() / Math.max(shot.width, shot.height))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not read the screen", e)
+            null
+        }
+        // A reading that did not come back may still be at work on the picture: then it is left alone.
+        if (read == null) return null
+        shot.recycle()
+        val blocks = ArrayList<StuckMessage.Text>(read.size)
+        val lines = ArrayList<StuckMessage.Text>()
+        for (b in read) {
+            blocks.add(StuckMessage.Text(b.text, b.x, b.y, b.w, b.h))
+            for (l in b.lines) {
+                lines.add(StuckMessage.Text(l.text, l.x, l.y, l.w, l.h, l.words.map { StuckMessage.Text(it.text, it.x, it.y, it.w, it.h) }))
+            }
+        }
+        return Pair(blocks, lines)
     }
 
     private fun appeared(now: Long) {
@@ -491,8 +590,113 @@ class NotRespondingWatch(
     // ----- other windows of the phone ---------------------------------------------------------------
 
     /**
-     * Closes another window of the phone, if one is on screen: [sheet] is the phone's own sheet in the
-     * picture just read, [lines] the picture's text.
+     * Closes the phone's own sheet by its looks alone: the grey button changes nothing whatever the
+     * sheet says. (On "isn't responding" it is Wait, which is to be pressed as well.) Runs again and
+     * again until the sheet has gone. Sheets' thread.
+     */
+    private fun closeSheet() {
+        val c = byLooks
+        val sheet = sheetNow()
+        if (sheet == null) {
+            // It has gone (or was gone before anything was done about it).
+            if (c.presses > 0) Log.i(TAG, "the window of the phone has gone")
+            letGo()
+            if (c.presses > 0) handler.post { tellSheet(c, null) }
+            return
+        }
+        val x = sheet.button.x
+        val y = sheet.button.y
+        // It may still be sliding in: the button is pressed once it stands still.
+        if (!near(c.x, c.y, x, y)) {
+            c.x = x
+            c.y = y
+            sheetHandler.postDelayed(sheetLook, POPUP_STILL_MS)
+            return
+        }
+        if (c.pressAt == 0L || SystemClock.uptimeMillis() - c.pressAt >= POPUP_PRESS_GAP_MS) {
+            if (c.shot == null) {
+                c.shot = capturer.snapshot()
+                c.shotAt = SystemClock.uptimeMillis()
+            }
+            val problem = pressOn(c)
+            if (problem != null) {
+                popupLeftIsSheet = true
+                popupLeft = true
+                letGo()
+                handler.post { tellSheet(c, problem) }
+                return
+            }
+        }
+        sheetHandler.postDelayed(sheetLook, POPUP_LOOK_MS)
+    }
+
+    /** Nothing more is done about the sheet: the script's touches go on. Sheets' thread. */
+    private fun letGo() {
+        byLooks = Closing()
+        synchronized(lock) {
+            sheetUp = false
+            lock.notifyAll()
+        }
+    }
+
+    /**
+     * Tells the log about a sheet that was closed, or left to the user because of [problem]. The
+     * script goes on meanwhile. This watch's thread.
+     */
+    private fun tellSheet(c: Closing, problem: String?) {
+        if (!isRunning()) return
+        val shot = c.shot
+        val screenH = shot?.height ?: 0
+        val sheet = shot?.let { s -> PhonePopup.findSheet({ px, py -> s.getPixel(px, py) }, s.width, s.height) }
+        val read = shot?.let { readWords(it) }
+        if (read != null && StuckMessage.find(read.first, read.second, phrases, waits, screenH) != null) {
+            // It was "isn't responding", and the grey button was Wait.
+            log(app.getString(R.string.stuck_seen, touchesBefore(c.shotAt)))
+            if (c.presses > 0) {
+                presses++
+                log(app.getString(R.string.stuck_pressed, presses))
+            }
+            // From now on that message is left to the user: the words have to be read first.
+            if (presses >= MAX_PRESSES) closeAtOnce = false
+            log(problem ?: app.getString(R.string.stuck_gone))
+            return
+        }
+        if (problem == null) popupsClosed.incrementAndGet()
+        val said = if (read != null && sheet != null) PhonePopup.describe(read.second, sheet.button, screenH) else Pair("", "")
+        Log.i(TAG, "it said \"${said.first}\"; pressed \"${said.second}\" at ${c.x},${c.y}, ${c.presses} times")
+        log(if (said.first.isEmpty()) app.getString(R.string.popup_seen_unread) else app.getString(R.string.popup_seen, said.first))
+        if (c.presses > 0) {
+            log(if (said.second.isEmpty()) app.getString(R.string.popup_pressed_unread) else app.getString(R.string.popup_pressed, said.second))
+        }
+        log(problem ?: app.getString(R.string.popup_gone))
+    }
+
+    /**
+     * Presses the window's button, or Back when the button does not take it. Returns null, or why
+     * nothing more is done about the window. (A press that did nothing is seen by looking.)
+     */
+    private fun pressOn(c: Closing): String? {
+        val service = TouchService.instance ?: return app.getString(R.string.popup_no_touch_control)
+        if (popupsClosed.get() >= MAX_POPUPS) return app.getString(R.string.popup_too_many, MAX_POPUPS)
+        if (c.presses < MAX_POPUP_PRESSES) {
+            c.presses++
+            Log.i(TAG, "pressing the window's button at ${c.x},${c.y}")
+            tap(service, c.x, c.y)
+        } else if (!c.back) {
+            // The button does not take the press: Back closes such a window too.
+            c.back = true
+            Log.i(TAG, "pressing Back on the window")
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        } else {
+            return app.getString(R.string.popup_gave_up)
+        }
+        c.pressAt = SystemClock.uptimeMillis()
+        return null
+    }
+
+    /**
+     * Closes a window of the phone whose words have to be read first, if one is on screen: [sheet] is
+     * the phone's own sheet in the picture just read, [lines] the picture's text.
      */
     private fun dealWithPopup(sheet: PhonePopup.Sheet?, lines: List<StuckMessage.Text>, screenH: Int) {
         val x: Int
@@ -521,7 +725,11 @@ class NotRespondingWatch(
             popupGone()
             return
         }
-        if (popupLeft) return
+        if (popupLeft) {
+            // Left to the user: no touch may go on waiting for it.
+            popupForget()
+            return
+        }
         synchronized(lock) {
             if (!running) return
             popup = true
@@ -532,7 +740,8 @@ class NotRespondingWatch(
             log(if (title.isEmpty()) app.getString(R.string.popup_seen_unread) else app.getString(R.string.popup_seen, title))
         }
         val now = SystemClock.uptimeMillis()
-        if (popupPressAt != 0L && now - popupPressAt < POPUP_PRESS_GAP_MS) {
+        val c = byWords
+        if (c.pressAt != 0L && now - c.pressAt < POPUP_PRESS_GAP_MS) {
             lookSoon()
             return
         }
@@ -540,38 +749,21 @@ class NotRespondingWatch(
         val sameNow = if (sheet != null && sheet.harmless) {
             sheetNow()?.button?.let { near(it.x, it.y, x, y) } ?: false
         } else {
-            near(popupX, popupY, x, y)
+            near(c.x, c.y, x, y)
         }
-        popupX = x
-        popupY = y
+        c.x = x
+        c.y = y
         if (!sameNow) {
             lookSoon()
             return
         }
-        val service = TouchService.instance
-        if (service == null) {
-            leavePopup(sheet != null, app.getString(R.string.popup_no_touch_control))
+        val first = c.presses == 0
+        val problem = pressOn(c)
+        if (problem != null) {
+            leavePopup(sheet != null, problem)
             return
         }
-        if (popupsClosed >= MAX_POPUPS) {
-            leavePopup(sheet != null, app.getString(R.string.popup_too_many, MAX_POPUPS))
-            return
-        }
-        if (popupPresses < MAX_POPUP_PRESSES) {
-            popupPresses++
-            tap(service, x, y)
-            Log.i(TAG, "pressed \"$label\" at $x,$y")
-            log(if (label.isEmpty()) app.getString(R.string.popup_pressed_unread) else app.getString(R.string.popup_pressed, label))
-        } else if (!popupBack) {
-            // The button does not take the press: Back closes such a window too.
-            popupBack = true
-            Log.i(TAG, "pressing Back on the window")
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        } else {
-            leavePopup(sheet != null, app.getString(R.string.popup_gave_up))
-            return
-        }
-        popupPressAt = SystemClock.uptimeMillis()
+        if (first) log(if (label.isEmpty()) app.getString(R.string.popup_pressed_unread) else app.getString(R.string.popup_pressed, label))
         lookSoon()
     }
 
@@ -585,7 +777,7 @@ class NotRespondingWatch(
     /** The window has gone: the script's touches go on. */
     private fun popupGone() {
         if (popupTold) {
-            if (popupPresses > 0) popupsClosed++
+            if (byWords.presses > 0) popupsClosed.incrementAndGet()
             Log.i(TAG, "the window of the phone has gone")
             log(app.getString(R.string.popup_gone))
         }
@@ -595,19 +787,16 @@ class NotRespondingWatch(
     /** The window stays: it is the user's to answer, and the script goes on as it can. */
     private fun leavePopup(isSheet: Boolean, why: String) {
         log(why)
-        popupLeft = true
         popupLeftIsSheet = isSheet
+        popupLeft = true
         popupForget()
     }
 
     private fun popupForget() {
         popupTold = false
-        popupPresses = 0
-        popupPressAt = 0L
-        popupX = -1
-        popupY = -1
-        popupBack = false
+        byWords = Closing()
         handler.removeCallbacks(popupLook)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         synchronized(lock) {
             if (!popup) return
             popup = false
@@ -664,7 +853,10 @@ class NotRespondingWatch(
         const val TOLD = 4
 
         /** How soon a window of the phone is looked at again after a press, or while it moves. */
-        const val POPUP_LOOK_MS = 300L
+        const val POPUP_LOOK_MS = 250L
+
+        /** The phone's sheet stands still when it is at the same place after this long. */
+        const val POPUP_STILL_MS = 150L
 
         /** Its button is pressed again only this long after the last press: it takes a moment to go. */
         const val POPUP_PRESS_GAP_MS = 1200L
