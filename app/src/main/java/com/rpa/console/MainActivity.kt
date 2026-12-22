@@ -47,6 +47,9 @@ class MainActivity : Activity() {
     private lateinit var blockText: TextView
     private lateinit var blockAccessText: TextView
     private lateinit var blockAccessButton: Button
+    private lateinit var noteTextOn: Button
+    private lateinit var noteTextOff: Button
+    private lateinit var noteText: TextView
     private lateinit var autoButtons: View
     private lateinit var autoOn: Button
     private lateinit var autoOff: Button
@@ -176,6 +179,19 @@ class MainActivity : Activity() {
             refresh()
         }
         blockAccessButton.setOnClickListener { openDndAccess() }
+        noteTextOn = findViewById(R.id.noteTextOnButton)
+        noteTextOff = findViewById(R.id.noteTextOffButton)
+        noteText = findViewById(R.id.noteTextText)
+        noteTextOn.setOnClickListener {
+            AppSettings.setShowNotificationText(this, true)
+            refresh()
+        }
+        noteTextOff.setOnClickListener {
+            AppSettings.setShowNotificationText(this, false)
+            refresh()
+        }
+        // Earlier Android versions do not hide what notifications say.
+        if (!NotificationText.hiddenByAndroid) findViewById<View>(R.id.noteTextCard).visibility = View.GONE
         autoButtons = findViewById(R.id.autoTouchButtons)
         autoOn = findViewById(R.id.autoTouchOnButton)
         autoOff = findViewById(R.id.autoTouchOffButton)
@@ -287,6 +303,7 @@ class MainActivity : Activity() {
         super.onResume()
         // A run cut short (the app was closed) may have left Do Not Disturb on.
         NotificationBlock.restoreLeftover(this)
+        NotificationText.restoreLeftover(this)
         TouchService.addListener(touchListener)
         // The phone may have switched Touch control off while the app was closed: back on by itself.
         AutoTouch.turnOn(this)
@@ -370,6 +387,14 @@ class MainActivity : Activity() {
         blockAccessButton.visibility = if (block && !dndAccess) View.VISIBLE else View.GONE
 
         val permitted = AutoTouch.permitted(this)
+        val showText = AppSettings.showNotificationText(this)
+        noteTextOn.setBackgroundResource(if (showText) R.drawable.btn_selected else R.drawable.btn_secondary)
+        noteTextOff.setBackgroundResource(if (showText) R.drawable.btn_secondary else R.drawable.btn_selected)
+        noteText.setText(
+            if (!showText) R.string.note_text_off_text else if (permitted) R.string.note_text_on_text else R.string.note_text_setup_text
+        )
+        noteText.setTextColor(getColor(if (showText && !permitted) R.color.amber else R.color.text_dim))
+
         val auto = AppSettings.autoTouch(this)
         autoButtons.visibility = if (permitted) View.VISIBLE else View.GONE
         autoCopy.visibility = if (permitted) View.GONE else View.VISIBLE

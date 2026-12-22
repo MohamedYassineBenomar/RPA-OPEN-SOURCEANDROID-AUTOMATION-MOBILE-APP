@@ -26,6 +26,7 @@ class TouchService : AccessibilityService() {
         AutoTouch.worked()
         // Also after the phone restarts: a run cut short may have left Do Not Disturb on.
         NotificationBlock.restoreLeftover(this)
+        NotificationText.restoreLeftover(this)
         changed(stopped = false)
     }
 

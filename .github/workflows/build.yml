@@ -82,8 +82,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 10, 12, 14 and 16
-        api-level: [29, 31, 34, 36]
+        # Android 10, 12, 14, 15 and 16
+        api-level: [29, 31, 34, 35, 36]
     steps:
       - uses: actions/checkout@v4
 

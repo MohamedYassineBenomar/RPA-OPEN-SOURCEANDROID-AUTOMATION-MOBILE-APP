@@ -1373,6 +1373,118 @@ def phone_popups(con, bubble, console):
         time.sleep(1)
 
 
+NOTE_SETTING = "disable_screen_share_protections_for_apps_and_notifications"
+NOTE_WORDS = "Parcel 4711 is at the door"
+
+
+def note_setting():
+    return sh(f"settings get global {NOTE_SETTING}").strip()
+
+
+def shade_texts(name=None):
+    """What the notification shade shows."""
+    sh("cmd statusbar expand-notifications")
+    time.sleep(2)
+    if name:
+        screenshot(name)
+    texts = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
+    sh("cmd statusbar collapse")
+    time.sleep(1)
+    return texts
+
+
+def console_from_main():
+    """Starts the console with the main screen's button; its icon, or None."""
+    play = node(main_screen(), rid="playButton")
+    if not play:
+        return None
+    tap(*play[1])
+    return wait_for(find_bubble, 25)
+
+
+def exit_console(con, console):
+    """Closes the console completely: its close button, twice."""
+    open_console(find_bubble())
+    time.sleep(1)
+    tap_console(con, console, "btnExit")
+    time.sleep(0.7)
+    tap_console(con, console, "btnExit")
+    return bool(wait_for(lambda: not find_bubble(), 10))
+
+
+def notification_text(con, console):
+    """Android 15 and later hide what other apps' notifications say while the screen is shared, which
+    it is while the console is open: they stay readable, and the phone's own setting comes back."""
+    if int(sh("getprop ro.build.version.sdk").strip() or 0) < 35:
+        log("this Android does not hide what notifications say while the screen is shared")
+        return
+    adb("install", "-r", "-g", POPUP_APK)
+    sh(f"settings delete global {NOTE_SETTING}")
+    try:
+        sh(f"am start -n {POPUP_PKG}/.GameActivity --es note {shlex.quote(NOTE_WORDS)}")
+        time.sleep(1.5)
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts()
+        if not check("with the console closed, a notification says what it says", NOTE_WORDS in shown, str(shown)[:400]):
+            return
+
+        off = main_find("noteTextOffButton")
+        if not check("the main screen offers to keep notifications readable", bool(off)):
+            return
+        tap(*off[1])
+        time.sleep(1)
+        if not check("the console starts with the option off", bool(console_from_main())):
+            return
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts("17-note-hidden")
+        check("with the option off, Android hides it while the console is open", bool(shown) and NOTE_WORDS not in shown, str(shown)[:400])
+        check("the phone's setting is not touched then", note_setting() in ("null", "0"), note_setting())
+        check("the console closes", exit_console(con, console), str(overlay_windows()))
+
+        on = main_find("noteTextOnButton")
+        if not check("the option can be switched on", bool(on)):
+            return
+        tap(*on[1])
+        time.sleep(1)
+        said = node(ui_dump(), rid="noteTextText")
+        check("it says that notifications stay readable", bool(said and said[0].get("text", "").startswith("On:")), str(said)[:200])
+        if not check("the console starts with the option on", bool(console_from_main())):
+            return
+        log(f"the phone's setting right after the start: {note_setting()}")
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts("17-note-shown")
+        check("a notification stays readable while the console is open", NOTE_WORDS in shown, str(shown)[:400])
+        back = wait_for(lambda: note_setting() in ("null", "0"), 20)
+        check("the phone's own setting is back a few seconds later", bool(back), note_setting())
+        # One that comes later on, too.
+        later = NOTE_WORDS.replace("4711", "4712")
+        sh(f"am start -n {POPUP_PKG}/.GameActivity --es note {shlex.quote(later)}")
+        time.sleep(1.5)
+        sh("input keyevent KEYCODE_HOME")
+        shown = shade_texts()
+        check("and so does one that comes after that", later in shown, str(shown)[:400])
+        check("the console closes again", exit_console(con, console), str(overlay_windows()))
+
+        # Closed by the phone in those few seconds: put back the next time the app opens.
+        started = console_from_main()
+        TOUCH_EXPECTED[0] = False
+        sh(f"am force-stop {PKG}")
+        left = note_setting()
+        sh(f"am start -W -n {PKG}/.MainActivity")
+        back = wait_for(lambda: note_setting() in ("null", "0"), 15)
+        check("closed right after the start, the app puts the phone's setting back when it opens again",
+              bool(started and back), f"{left} when it was closed, then {note_setting()}")
+        TOUCH_EXPECTED[0] = bool(wait_for(touch_service_bound, 20))
+        check("Touch control is on again after that", TOUCH_EXPECTED[0], focus_info())
+    finally:
+        log("notification text: " + " | ".join(adb("logcat", "-d", "-v", "raw", "-s", "RpaNoteText:I", "SNPC:W").splitlines()[-12:])[-900:])
+        sh("cmd statusbar collapse")
+        sh(f"settings delete global {NOTE_SETTING}")
+        adb("uninstall", POPUP_PKG)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+
+
 def main():
     apk = sys.argv[1]
     os.makedirs(OUT, exist_ok=True)
@@ -1486,7 +1598,12 @@ def main():
     if check("script shared from another app is accepted", share_script(MAIN_SCRIPT)):
         press_run(con, bubble)
         time.sleep(2.2)
-        shot = screenshot("06-running")
+        # A fresh emulator may take a while longer until the text is there; it stays for some seconds.
+        for _ in range(4):
+            shot = screenshot("06-running")
+            if pixel(shot, 204, 704) == (255, 128, 0):
+                break
+            time.sleep(0.4)
         check("console folds away when the script starts", find_console() is None)
         try:
             check("on-screen text is drawn where the script asked", pixel(shot, 204, 704) == (255, 128, 0), str(pixel(shot, 204, 704)))
@@ -1938,6 +2055,9 @@ def main():
     text = html.unescape(auto[0].get("text", "")) if auto else ""
     check("the main screen says Touch control switches back on by itself", "by itself" in text, text[:160])
     screenshot("13-auto-touch")
+
+    # --- what notifications say while the console is open -------------------------------------------
+    notification_text(con, console)
 
     # --- the same one-time setup without a computer: pairing with wireless debugging -----------------
     if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 31:

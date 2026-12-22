@@ -144,6 +144,11 @@
     <string name="block_off_log">Do Not Disturb is back as you had it.</string>
     <string name="block_no_access_log">⚠ Notifications are not blocked: RPA Console has no Do Not Disturb access. On the main screen, under \"Notifications and pop-ups while a script runs\", tap Give Do Not Disturb access.</string>
     <string name="block_failed_log">⚠ Notifications are not blocked: the phone did not let RPA Console turn on Do Not Disturb.</string>
+
+    <string name="note_text_title">Notification text while the console is open</string>
+    <string name="note_text_on_text">On: notifications keep showing what they say while the console is open. Otherwise Android hides it (\"You have a new message\") for as long as an app can see the screen. If the notification shade is open while a script takes screenshots or the screen is recorded, the text is in those pictures too. A change counts from the next start of the console.</string>
+    <string name="note_text_off_text">Off: while the console is open, Android hides what other apps\' notifications say (\"You have a new message\"), because the console can see the screen. A change counts from the next start of the console.</string>
+    <string name="note_text_setup_text">⚠ Android hides what notifications say while the console is open. RPA Console can only prevent that after the one-time setup above, under \"Switch back on by itself\". Or switch on \"Disable screen share protections\" in the phone\'s Developer options yourself, and start the console again.</string>
     <string name="popup_seen">⚠ The phone put a window over the app: \"%1$s\". The script\'s touches wait while it is closed.</string>
     <string name="popup_seen_unread">⚠ The phone put a window over the app. The script\'s touches wait while it is closed.</string>
     <string name="popup_pressed">Pressed \"%1$s\" on it.</string>

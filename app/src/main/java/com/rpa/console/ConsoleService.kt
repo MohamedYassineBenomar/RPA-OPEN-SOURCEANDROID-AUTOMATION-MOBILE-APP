@@ -66,6 +66,7 @@ class ConsoleService : Service() {
         if (projection != null) return START_NOT_STICKY
         // A run cut short earlier (the app was closed) may have left Do Not Disturb on.
         NotificationBlock.restoreLeftover(this)
+        NotificationText.restoreLeftover(this)
 
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
             intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
@@ -80,10 +81,12 @@ class ConsoleService : Service() {
             if (data == null) throw IllegalStateException("no screen-sharing grant")
             if (!Settings.canDrawOverlays(this)) throw IllegalStateException(getString(R.string.need_overlay))
             val manager = getSystemService(MediaProjectionManager::class.java)
+            NotificationText.sharingStarts()
             val p = manager.getMediaProjection(code, data) ?: throw IllegalStateException("screen sharing was refused")
             projection = p
             val c = ScreenCapturer(this, p, { main.post { onCaptureEnded() } }) { main.post { ui?.nudgeScreen() } }
             c.start()
+            NotificationText.sharingStarted()
             c.recorder = recorder
             capturer = c
         } catch (e: Exception) {
@@ -390,6 +393,7 @@ class ConsoleService : Service() {
         watch = null
         // The script's thread may still be finishing: Do Not Disturb is put back now all the same.
         NotificationBlock.end(this)
+        NotificationText.end(this)
         ui?.destroy()
         ui = null
         overlays?.removeAll()
