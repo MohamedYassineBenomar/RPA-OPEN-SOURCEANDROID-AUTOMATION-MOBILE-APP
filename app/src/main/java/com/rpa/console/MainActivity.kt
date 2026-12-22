@@ -234,7 +234,8 @@ class MainActivity : Activity() {
         takeSharedText(intent)
         refresh()
         // A shared script's card is at the top: bring it into view if the screen was scrolled down.
-        if (received != null) findViewById<android.widget.ScrollView>(R.id.mainScroll).smoothScrollTo(0, 0)
+        // (At once: the screen may only just be coming to the front, too early for a moving scroll.)
+        if (received != null) findViewById<android.widget.ScrollView>(R.id.mainScroll).let { it.post { it.scrollTo(0, 0) } }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

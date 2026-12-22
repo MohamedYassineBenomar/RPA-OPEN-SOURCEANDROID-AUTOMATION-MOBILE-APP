@@ -12,6 +12,7 @@ version from the editor, and checks the in-app Projects screens.
 Screenshots are written to $E2E_OUT (default: e2e-out); set E2E_THUMBS=1 to also print small
 copies into the log. Exit status is non-zero on any failure.
 """
+import difflib
 import base64
 import html
 import os
@@ -404,11 +405,16 @@ def share_script(text):
         return False
     time.sleep(1.5)
     load = None
-    for _ in range(3):
-        load = node(ui_dump(), rid="importLoadButton")
+    for _ in range(4):
+        xml = ui_dump()
+        load = node(xml, rid="importLoadButton")
         if load:
             break
-        log(f"no 'Load into console' button yet; focus: {focus_info()}")
+        shown = [html.unescape(t) for t in re.findall(r'text="([^"]+)"', xml)][:8]
+        log(f"no 'Load into console' button yet; focus: {focus_info()}; showing: {shown}")
+        if node(xml, rid="btnRun"):
+            # The floating console is open in front of the app: Back closes it.
+            sh("input keyevent KEYCODE_BACK")
         time.sleep(2)
     if not load:
         return False
@@ -1124,6 +1130,8 @@ def find_in_script(con, bubble, console):
     check("searching leaves the script as it was: it runs to the end with the same sum",
           lines == ["needle 1", "Needle 2", f"NEEDLE 3 {FIND_SUM}"], repr(lines))
     wait_for(lambda: "✓" in script_log() or "✗" in script_log(), 10)
+    # A run that is over almost at once brings the console back with the result.
+    wait_for(find_console, 5)
     close_console(bubble)
     time.sleep(1)
 
@@ -1287,10 +1295,10 @@ def phone_popups(con, bubble, console):
         if not check("script shared for the run with pop-ups", share_script(POPUP_SCRIPT)) or not popup_run(con, bubble, console):
             return
         cases = [
-            # kind, button to press, button that must not be pressed, seconds, words in the log
-            ("battery", "Got it", "Battery saver", 25, "battery remaining"),
+            # kind, button to press, button that must not be pressed, seconds, what the window says
+            ("battery", "Got it", "Battery saver", 25, "Less than 10% of battery remaining"),
             ("single", "Got it", None, 45, "Charging paused"),
-            ("stock", "No thanks", "Turn on", 45, "Turn on Battery Saver"),
+            ("stock", "No thanks", "Turn on", 45, "Turn on Battery Saver?"),
         ]
         for kind, good, bad, seconds, words in cases:
             events = popup_events(kind, seconds, until=f"CLOSED {kind}")
@@ -1307,9 +1315,12 @@ def phone_popups(con, bubble, console):
             after = what[what.index(f"CLOSED {kind}"):] if f"CLOSED {kind}" in what else []
             check(f"{kind} window: the script goes on with the game", "GAME tap" in after, str(after[:4]))
             # The words may be read only once the window is closed, which takes its time here.
+            # A letter may be misread ("renmaining").
             def told():
                 said = script_log()
-                return all(re.search(t.replace(" ", r"\s*"), said, re.I) for t in (words, f'Pressed "{good}"')) and "goes on" in said
+                quoted = re.findall(r'"([^"\n]+)"', said)
+                return "goes on" in said and "Pressed" in said and all(
+                    any(difflib.SequenceMatcher(None, t.lower(), q.lower()).ratio() >= 0.85 for q in quoted) for t in (words, good))
             wait_for(told, 60)
             check(f"{kind} window: the log says what it was and what was pressed", told(), script_log()[-400:])
             if kind == "battery":
