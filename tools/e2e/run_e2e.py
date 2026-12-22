@@ -1221,6 +1221,121 @@ def block_notifications(con, bubble, console):
         sh("cmd notification set_dnd off")
 
 
+POPUP_PKG = "com.rpa.popuptest"
+POPUP_APK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "popup-app/build/outputs/apk/debug/popup-app-debug.apk")
+# Touches the middle of the screen's lower part twice a second: where the windows come up.
+POPUP_SCRIPT = 'print("POP-START");var k=0;while(k<400){click(Point(540,1750));wait(450);k=k+1;}print("POP-END");'
+
+
+def popup_log():
+    """What was touched in the stand-in game and in its windows: [(seconds, what)]."""
+    out = adb("logcat", "-d", "-v", "epoch", "-s", "RpaPopupTest:I")
+    return [(float(m.group(1)), m.group(2).strip()) for m in
+            re.finditer(r"^\s*(\d+\.\d+).*?RpaPopupTest\s*:\s*(.*)$", out, re.M)]
+
+
+def show_popup(kind):
+    sh(f"am start -n {POPUP_PKG}/.GameActivity --es popup {kind}")
+
+
+def popup_events(kind, seconds, until=None):
+    """Shows a window of [kind] over the game and returns what happened from then on, for at most
+    [seconds] (or until [until] is among it and the game is touched again)."""
+    adb("logcat", "-c")
+    show_popup(kind)
+
+    def done():
+        seen = [w for _, w in popup_log()]
+        return until in seen and "GAME tap" in seen[seen.index(until):]
+    if until:
+        wait_for(done, seconds)
+    else:
+        time.sleep(seconds)
+    return popup_log()
+
+
+def popup_run(con, bubble, console):
+    sh("input keyevent KEYCODE_HOME")
+    sh(f"am start -n {POPUP_PKG}/.GameActivity")
+    time.sleep(1.5)
+    out = start_in_console(con, bubble, console, "POP-START")
+    ok = check("a script runs over the stand-in game", "POP-START" in out, out[-200:])
+    return ok and check("its touches reach the game", bool(wait_for(lambda: any(w == "GAME tap" for _, w in popup_log()), 8)))
+
+
+def phone_popups(con, bubble, console):
+    """Windows the phone puts over the game (low battery) are closed with the button that changes
+    nothing while a script runs, the script's touches wait meanwhile, and the game's own are left."""
+    if not check("the stand-in game is built", os.path.exists(POPUP_APK), POPUP_APK):
+        return
+    adb("install", "-r", POPUP_APK)
+    try:
+        if not check("script shared for the run with pop-ups", share_script(POPUP_SCRIPT)) or not popup_run(con, bubble, console):
+            return
+        cases = [
+            # kind, button to press, button that must not be pressed, seconds, words in the log
+            ("battery", "Got it", "Battery saver", 10, "battery remaining"),
+            ("single", "Got it", None, 20, "Charging paused"),
+            ("stock", "No thanks", "Turn on", 20, "Turn on Battery Saver"),
+        ]
+        for kind, good, bad, seconds, words in cases:
+            events = popup_events(kind, seconds, until=f"CLOSED {kind}")
+            what = [w for _, w in events]
+            opened = next((t for t, w in events if w == f"OPEN {kind}"), None)
+            pressed = next((t for t, w in events if w == f"PRESSED {good}"), None)
+            took = f"{pressed - opened:.1f} s after it opened" if opened and pressed else str(what[-8:])
+            check(f"{kind} window: closed with {good}", pressed is not None, took)
+            if bad:
+                check(f"{kind} window: {bad} is never pressed", f"PRESSED {bad}" not in what, str(what[-8:]))
+            if kind == "battery":
+                # One may have been on its way when the window came up.
+                check("the script's touches wait while it is up", what.count("CARD tap") <= 1, f"{what.count('CARD tap')} on the window")
+            after = what[what.index(f"CLOSED {kind}"):] if f"CLOSED {kind}" in what else []
+            check(f"{kind} window: the script goes on with the game", "GAME tap" in after, str(after[:4]))
+            said = script_log()
+            check(f"{kind} window: the log says what it was and what was pressed",
+                  all(re.search(t.replace(" ", r"\s*"), said, re.I) for t in (words, f'Pressed "{good}"')) and "goes on" in said,
+                  said[-400:])
+            log(f"how the {kind} window was noticed: " + " | ".join(
+                l for l in watch_log().splitlines() if "window" in l or "pressed" in l or "dim" in l)[-600:])
+        # Buttons that take no touches: Back closes it.
+        what = [w for _, w in popup_events("deaf", 20, until="CLOSED deaf")]
+        check("a window whose buttons do not answer is closed with Back", "CLOSED deaf" in what, str(what[-6:]))
+        # The game's own window is the script's business.
+        show_popup("own")
+        time.sleep(1)
+        shot = screenshot("16-own-window")
+        thumbnail(shot, "own-window")
+        what = [w for _, w in popup_events("own", 8)]
+        check("a window of the game itself is left alone", "OPEN own" in what and not any(w.startswith("PRESSED") for w in what)
+              and "CLOSED own" not in what, str(what[-6:]))
+        check("and the script's touches still reach it", what.count("CARD tap") >= 5, f"{what.count('CARD tap')} touches in 8 s")
+        check("the script over the game stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+
+        # Switched off, everything stays as the phone does it.
+        off = main_find("blockNotifyOffButton")
+        if check("the option can be switched off", bool(off)):
+            tap(*off[1])
+            time.sleep(1)
+            if popup_run(con, bubble, console):
+                what = [w for _, w in popup_events("battery", 8)]
+                shot = screenshot("16-battery-window")
+                thumbnail(shot, "battery-window", force=True)
+                check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what
+                      and what.count("CARD tap") >= 5, str(what[-6:]))
+            check("the script without the option stops when asked", stop_in_console(con, bubble, console), script_log()[-200:])
+            on = main_find("blockNotifyOnButton")
+            if check("the option can be switched on again", bool(on)):
+                tap(*on[1])
+                time.sleep(1)
+    finally:
+        if not ("■" in script_log() or "✓" in script_log()):
+            stop_in_console(con, bubble, console)
+        adb("uninstall", POPUP_PKG)
+        sh("input keyevent KEYCODE_HOME")
+        time.sleep(1)
+
+
 def main():
     apk = sys.argv[1]
     os.makedirs(OUT, exist_ok=True)
@@ -1739,6 +1854,9 @@ def main():
 
     # --- notifications blocked while a script runs ---------------------------------------------------
     block_notifications(con, bubble, console)
+
+    # --- windows the phone puts over the game while a script runs --------------------------------------
+    phone_popups(con, bubble, console)
 
     # --- with the one-time permission, Touch control switches itself back on -------------------------
     sh(f"pm grant {PKG} {WRITE_SECURE}")

@@ -248,8 +248,11 @@ class ConsoleService : Service() {
 
             override fun lockCaught(x: Int, y: Int, since: Long): Boolean = ui?.lockCaught(x, y, since) ?: false
         }
-        val stuck = NotRespondingWatch(this, c, ocr, AppSettings.pressWait(this)) { line -> emit(line) }
-        val host = AndroidHost(this, c, o, ocr, icon, AppSettings.captureMs(this), stuck) { line -> emit(line) }
+        val sender = TouchSender(icon)
+        val stuck = NotRespondingWatch(
+            this, c, ocr, sender, AppSettings.pressWait(this), AppSettings.blockNotifications(this),
+        ) { line -> emit(line) }
+        val host = AndroidHost(this, c, o, ocr, sender, AppSettings.captureMs(this), stuck) { line -> emit(line) }
         val rt = Interp(host)
         interp = rt
         watch?.stop()

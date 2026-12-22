@@ -96,7 +96,7 @@ jobs:
 
       # Same code and build settings as the published APK, with emulator (x86_64) native libraries.
       - name: Build APK for the emulator
-        run: tools/ci/gradle-retry.sh :app:assembleRelease -PrpaAbis=x86_64
+        run: tools/ci/gradle-retry.sh :app:assembleRelease :popup-app:assembleDebug -PrpaAbis=x86_64
 
       - name: Enable KVM
         run: |
