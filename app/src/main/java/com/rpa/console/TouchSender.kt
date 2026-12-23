@@ -49,6 +49,11 @@ class TouchSender(private val icon: FloatingIcon) {
                 // Android had not moved the lock aside in time and it caught the touch: send it again.
                 Thread.sleep(RESEND_PAUSE_MS)
                 ok = service.perform(path, durationMs)
+            } else if (!locked && icon.touchLocked && caughtByLock(x, y, sentAt)) {
+                // Touches were locked in the console just as this one went out: again, past the lock.
+                lockOpened = true
+                icon.openLock()
+                ok = service.perform(path, durationMs)
             }
             return ok
         } finally {

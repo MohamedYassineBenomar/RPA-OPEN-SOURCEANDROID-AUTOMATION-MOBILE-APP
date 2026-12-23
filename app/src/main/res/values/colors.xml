@@ -10,6 +10,7 @@
     <color name="green_dark">#238636</color>
     <color name="red">#F85149</color>
     <color name="amber">#D29922</color>
+    <color name="gold">#FFD54A</color>
     <color name="blue">#58A6FF</color>
     <color name="ic_launcher_background">#0D1117</color>
 </resources>

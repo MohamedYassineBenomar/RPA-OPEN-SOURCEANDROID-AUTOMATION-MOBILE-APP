@@ -111,6 +111,16 @@
                 android:textColor="@color/text_dim"
                 android:textSize="12sp" />
 
+            <!-- gold while touches are locked -->
+            <ImageView
+                android:id="@+id/btnLock"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/touch_lock_glow"
+                android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                android:scaleType="center"
+                android:src="@drawable/ic_touch_lock" />
+
             <ImageView
                 android:id="@+id/btnFind"
                 android:layout_width="36dp"
