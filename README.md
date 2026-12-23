@@ -115,6 +115,8 @@ This is how scripts see pixel colours; nothing is recorded, stored or sent anywh
 - **Paste** inserts the clipboard; **Clear** empties the editor (it turns into **Undo** for a few
   seconds). The script is saved automatically.
 - The two arrow buttons next to **Save** jump straight to the top or the very end of the script.
+- The **lock** button (next to the script's name) locks and unlocks the screen for your touches
+  while a script runs; it is gold while locked. See [Touch lock](#touch-lock).
 - The **magnifier** button (left of the arrows) opens a search bar over the script. Type what you
   are looking for: every place it appears is marked, the count shows which one you are on
   (`2/7`), and the script scrolls to it. Upper and lower case do not matter. The **⌄** button (or
@@ -201,8 +203,12 @@ the floating icon still works: **tap** it to open the console (with **Stop**), *
 the script. Touching anywhere else does nothing; the icon shrinks for a moment to show where to go.
 The script's own clicks and swipes go through as usual: the lock steps aside for them (once for a
 quick series of clicks, not for each one) and comes back 0.4 s after the last. The status bar, Home
-and Back are not blocked. **Touch lock while a script runs** on the main screen turns it off (it is
-on by default).
+and Back are not blocked.
+
+The **lock** button in the console's second row switches it off and on: a gold lock in a gold glow
+means locked, a plain open lock means unlocked. It works at once, also in the middle of a run, and
+stays that way for the runs after it (it is on at first). Touches on the screen never unlock it, and
+without a running script nothing is blocked.
 
 ### When the app under a script stops answering
 

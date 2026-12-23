@@ -36,9 +36,6 @@ class MainActivity : Activity() {
     private lateinit var recordButtons: List<Button>
     private lateinit var recordText: TextView
     private lateinit var formatButtons: List<Button>
-    private lateinit var lockOn: Button
-    private lateinit var lockOff: Button
-    private lateinit var lockText: TextView
     private lateinit var waitOn: Button
     private lateinit var waitOff: Button
     private lateinit var waitText: TextView
@@ -141,17 +138,6 @@ class MainActivity : Activity() {
         recordText = findViewById(R.id.recordText)
         recordButtons = listOf(R.id.recordOffButton, R.id.recordRunsButton, R.id.recordSessionButton).map { findViewById(it) }
         recordButtons.forEachIndexed { mode, button -> button.setOnClickListener { chooseRecording(mode) } }
-        lockOn = findViewById(R.id.touchLockOnButton)
-        lockOff = findViewById(R.id.touchLockOffButton)
-        lockText = findViewById(R.id.touchLockText)
-        lockOn.setOnClickListener {
-            AppSettings.setTouchLock(this, true)
-            refresh()
-        }
-        lockOff.setOnClickListener {
-            AppSettings.setTouchLock(this, false)
-            refresh()
-        }
         waitOn = findViewById(R.id.pressWaitOnButton)
         waitOff = findViewById(R.id.pressWaitOffButton)
         waitText = findViewById(R.id.pressWaitText)
@@ -370,10 +356,6 @@ class MainActivity : Activity() {
         recordButtons.forEachIndexed { mode, button ->
             button.setBackgroundResource(if (mode == recordMode) R.drawable.btn_selected else R.drawable.btn_secondary)
         }
-        val locked = AppSettings.touchLock(this)
-        lockOn.setBackgroundResource(if (locked) R.drawable.btn_selected else R.drawable.btn_secondary)
-        lockOff.setBackgroundResource(if (locked) R.drawable.btn_secondary else R.drawable.btn_selected)
-        lockText.setText(if (locked) R.string.touch_lock_on_text else R.string.touch_lock_off_text)
         val pressWait = AppSettings.pressWait(this)
         waitOn.setBackgroundResource(if (pressWait) R.drawable.btn_selected else R.drawable.btn_secondary)
         waitOff.setBackgroundResource(if (pressWait) R.drawable.btn_secondary else R.drawable.btn_selected)

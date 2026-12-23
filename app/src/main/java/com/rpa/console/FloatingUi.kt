@@ -76,6 +76,7 @@ class FloatingUi(private val service: ConsoleService) {
     private lateinit var status: TextView
     private lateinit var btnRun: TextView
     private lateinit var btnStop: TextView
+    private lateinit var btnLock: View
     private lateinit var btnClear: TextView
     private lateinit var btnTab: TextView
     private lateinit var btnLibrary: TextView
@@ -249,6 +250,9 @@ class FloatingUi(private val service: ConsoleService) {
     private val openWaiters = ArrayList<CountDownLatch>()
     private var lockSettling = false
 
+    /** A script is running: touches are locked right now, or could be. */
+    private var lockable = false
+
     /** True while the touch lock is on. Any thread. */
     val touchLocked: Boolean get() = lock != null
 
@@ -287,7 +291,6 @@ class FloatingUi(private val service: ConsoleService) {
         lockAside = false
         lockOpen = false
         lockSettling = false
-        scriptTouches.set(0)
         caughtAt = 0L
         // Windows added later are on top: put the console (if open) and the icon back above the lock.
         val r = root
@@ -302,6 +305,36 @@ class FloatingUi(private val service: ConsoleService) {
         }
         raiseBubble()
         Log.i(TAG, "touches locked")
+    }
+
+    /** What the console's lock button shows: locked right now, or, with no script running, for the next run. */
+    private fun showsLocked() = if (lockable) lock != null else AppSettings.touchLock(service)
+
+    /** The console's lock button: at once, also in the middle of a run, and for the runs after it. */
+    private fun switchTouchLock() {
+        val on = !showsLocked()
+        AppSettings.setTouchLock(service, on)
+        if (lockable) {
+            if (on) lockTouches() else unlockTouches()
+        }
+        refreshLockButton()
+        val locked = showsLocked()
+        notice(
+            when {
+                on && !locked -> R.string.lock_failed_status
+                !locked -> R.string.lock_off_status
+                lockable -> R.string.lock_on_status
+                else -> R.string.lock_on_later_status
+            },
+            if (locked) R.color.gold else R.color.text,
+        )
+    }
+
+    private fun refreshLockButton() {
+        if (root == null) return
+        val locked = showsLocked()
+        btnLock.isSelected = locked
+        btnLock.contentDescription = service.getString(if (locked) R.string.lock_button_on else R.string.lock_button_off)
     }
 
     private fun unlockTouches() {
@@ -672,6 +705,7 @@ class FloatingUi(private val service: ConsoleService) {
         status = v.findViewById(R.id.status)
         btnRun = v.findViewById(R.id.btnRun)
         btnStop = v.findViewById(R.id.btnStop)
+        btnLock = v.findViewById(R.id.btnLock)
         btnClear = v.findViewById(R.id.btnClear)
         btnTab = v.findViewById(R.id.btnTab)
         btnLibrary = v.findViewById(R.id.btnLibrary)
@@ -722,6 +756,13 @@ class FloatingUi(private val service: ConsoleService) {
         btnStop.setOnTouchListener { _, e ->
             if (e.actionMasked == MotionEvent.ACTION_DOWN && running) service.stopScript()
             false
+        }
+        btnLock.setOnClickListener { switchTouchLock() }
+        // During a run when the finger comes down, for the same reason. Posted, because locking puts
+        // this very window back on top.
+        btnLock.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_DOWN && running) main.post { switchTouchLock() }
+            running
         }
         v.findViewById<View>(R.id.btnPaste).setOnClickListener { onPaste(true) }
         btnClear.setOnClickListener { onClear() }
@@ -1231,6 +1272,7 @@ class FloatingUi(private val service: ConsoleService) {
         btnRun.alpha = if (running) 0.35f else 1f
         btnStop.isEnabled = running
         btnStop.alpha = if (running) 1f else 0.35f
+        refreshLockButton()
     }
 
     // ----- actions --------------------------------------------------------------------------------
@@ -1752,7 +1794,7 @@ class FloatingUi(private val service: ConsoleService) {
     private val tick = object : Runnable {
         override fun run() {
             if (!running || !consoleShown) return
-            refreshStatus()
+            if (SystemClock.uptimeMillis() >= noticeUntil) refreshStatus()
             main.postDelayed(this, 1000)
         }
     }
@@ -1762,6 +1804,18 @@ class FloatingUi(private val service: ConsoleService) {
         status.text = text
         status.setTextColor(service.getColor(if (error) R.color.red else R.color.text_dim))
     }
+
+    /** Says [text] on the status line for a few seconds, also during a run. */
+    private fun notice(text: Int, color: Int) {
+        showStatus(service.getString(text), false)
+        if (root != null) status.setTextColor(service.getColor(color))
+        noticeUntil = SystemClock.uptimeMillis() + NOTICE_MS
+        main.removeCallbacks(noticeOver)
+        main.postDelayed(noticeOver, NOTICE_MS)
+    }
+
+    private var noticeUntil = 0L
+    private val noticeOver = Runnable { refreshStatus() }
 
     private fun refreshStatus() {
         if (running) {
@@ -1819,10 +1873,13 @@ class FloatingUi(private val service: ConsoleService) {
             foldedForRun = true
             foldedAt = SystemClock.elapsedRealtime()
         }
+        lockable = true
         lockTouches()
+        refreshLockButton()
     }
 
     fun onScriptEnded(message: String, error: Boolean) {
+        lockable = false
         unlockTouches()
         // Timed from when the console folded away: how long it was out of sight, whatever the time
         // a large script took to compile before that.
@@ -1947,6 +2004,9 @@ class FloatingUi(private val service: ConsoleService) {
 
         /** The touch lock comes back this long after a script's last touch (a quick series passes at once). */
         const val LOCK_RETURN_MS = 400L
+
+        /** How long the status line says what a button just did. */
+        const val NOTICE_MS = 3500L
         const val LOCK_OPEN_TIMEOUT_MS = 500L
 
         /** How many matches are marked at once, around the one shown (the count covers them all). */

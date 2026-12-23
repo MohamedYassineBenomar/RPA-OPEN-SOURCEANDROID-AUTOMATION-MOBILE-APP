@@ -281,7 +281,7 @@ class Console:
     def learn(self):
         xml = ui_dump()
         for rid in ("editor", "btnRun", "btnStop", "btnPaste", "btnClear", "btnTab", "btnExit", "status",
-                    "btnLibrary", "scriptTitle", "btnSave", "btnTop", "btnBottom"):
+                    "btnLibrary", "scriptTitle", "btnLock", "btnFind", "btnSave", "btnTop", "btnBottom"):
             n = node(xml, rid=rid)
             if n:
                 self.pos[rid] = n[1]
@@ -592,6 +592,46 @@ class Picker:
 
 def screen_texts():
     return [html.unescape(t) for t in re.findall(r'text="([^"]+)"', ui_dump())]
+
+
+def lock_is_gold(con, learned, name=None, show=False):
+    """Whether the console's lock button is gold (locked), from the picture on screen."""
+    from PIL import Image
+    shot = screenshot(name or "07-lock")
+    now = find_console()
+    x1, y1, x2, y2 = con.box["btnLock"]
+    if now and learned:
+        dx, dy = now[0] - learned[0], now[1] - learned[1]
+        x1, y1, x2, y2 = x1 + dx, y1 + dy, x2 + dx, y2 + dy
+    img = Image.open(shot).convert("RGB")
+    gold = sum(1 for r, g, b in img.crop((x1, y1, x2, y2)).getdata() if r > 190 and 140 < g < 235 and b < 130)
+    if show and now:
+        thumbnail(shot, name, width=720, crop=(now[0], now[1], now[2], now[1] + 330), force=True)
+    log(f"lock button: {gold} gold points")
+    return gold > 150
+
+
+def lock_button(con, bubble, console):
+    """During a run: the console's lock button lets touches through and locks them again, at once."""
+    open_console(bubble)
+    time.sleep(1)
+    check("the console's lock button is gold while touches are locked", lock_is_gold(con, console, "07-lock-on", show=True))
+    adb("logcat", "-c")
+    tap_console(con, console, "btnLock")
+    check("the lock button unlocks the screen in the middle of a run", wait_for(lambda: find_lock() is None, 5), str(find_lock()))
+    check("the console stays open", find_console() is not None, str(overlay_windows()))
+    check("the lock button has its normal colour then", not lock_is_gold(con, console, "07-lock-off", show=True))
+    check("the script goes on", bool(wait_for(lambda: re.search(r"TICK\d+", script_log()), 5)), script_log()[-200:])
+    tap_console(con, console, "btnLock")
+    lock = wait_for(find_lock, 5)
+    check("and locks it again", bool(lock) and lock[2] - lock[0] >= 1000 and lock[3] - lock[1] >= 1800, str(lock))
+    time.sleep(0.5)
+    check("the lock button is gold again", lock_is_gold(con, console))
+    adb("logcat", "-c")
+    tap(300, 1700)
+    time.sleep(1.5)
+    ui_log = adb("logcat", "-d", "-v", "raw", "-s", "RpaUi:I")
+    check("touches are swallowed again", "touch blocked at 300,1700" in ui_log, ui_log[-300:])
 
 
 def press_run(con, bubble):
@@ -1386,6 +1426,13 @@ def phone_popups(con, bubble, console):
                 check("switched off, the window stays", "OPEN battery" in what and "PRESSED Got it" not in what
                       and what.count("CARD tap") >= 5, str(what[-6:]))
             # Pressed for longer than the script's touches are apart: each of them cancels the press.
+            open_console(bubble)
+            time.sleep(1)
+            tap_console(con, console, "btnLock", ms=1500)
+            check("the lock button answers though the script touches the screen", wait_for(lambda: find_lock() is None, 5), str(find_lock()))
+            tap_console(con, console, "btnLock", ms=1500)
+            # (It steps aside for each of the script's touches.)
+            check("both ways", bool(wait_for(find_lock, 5, every=0.2)), str(overlay_windows()))
             check("the script without the option stops when asked, though it touches the screen during the press",
                   stop_in_console(con, bubble, console, ms=1500), script_log()[-200:])
             on = main_find("blockNotifyOnButton")
@@ -1433,8 +1480,15 @@ def console_from_main():
     play = node(main_screen(), rid="playButton")
     if not play:
         return None
+    # Reading the screen switches Touch control off for a moment; without it the console does not start.
+    wait_for(touch_service_bound, 15)
+    time.sleep(1)
     tap(*play[1])
-    return wait_for(find_bubble, 25)
+    icon = wait_for(find_bubble, 25)
+    if not icon:
+        log(f"the console did not start; focus: {focus_info()}")
+        thumbnail(screenshot("17-not-started"), "not-started", width=300, force=True)
+    return icon
 
 
 def exit_console(con, console):
@@ -1708,6 +1762,7 @@ def main():
         open_console(bubble)
         time.sleep(1)
         screenshot("07-running-console")
+        lock_button(con, bubble, console)
         con.tap("btnStop")
         wait_for(lambda: "■" in script_log(), 10)
         out = script_log()
@@ -1716,10 +1771,18 @@ def main():
         ticks = len(re.findall(r"TICK", script_log()))
         time.sleep(1.5)
         check("no output after Stop", len(re.findall(r"TICK", script_log())) == ticks)
+        # Switched off between runs, the next run does not lock.
+        open_console(bubble)
+        time.sleep(1)
+        check("the lock button stays gold for the next run", lock_is_gold(con, console))
+        tap_console(con, console, "btnLock")
+        time.sleep(1)
+        check("it can be switched off between runs", not lock_is_gold(con, console))
         close_console(bubble)
 
         press_run(con, bubble)
         out = wait_log("TICK3", 20)
+        check("then a run does not lock the screen", "TICK3" in out and find_lock() is None, str(find_lock()))
         check("endless script is running again", "TICK3" in out)
         bx, by = centre(find_bubble())
         sh(f"input swipe {bx} {by} {bx} {by} 1300")
@@ -1727,6 +1790,11 @@ def main():
         out = script_log()
         check("holding the icon stops the script", "■" in out, out[-200:])
         time.sleep(1)
+        open_console(bubble)
+        time.sleep(1)
+        tap_console(con, console, "btnLock")
+        time.sleep(1)
+        check("the lock is on again for the runs after this", lock_is_gold(con, console))
 
     # --- a script with a mistake --------------------------------------------------------------------
     close_console(bubble)

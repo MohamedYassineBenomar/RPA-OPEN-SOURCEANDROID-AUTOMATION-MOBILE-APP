@@ -121,8 +121,13 @@
     <string name="touch_lock_title">Touch lock while a script runs</string>
     <string name="touch_lock_on">On</string>
     <string name="touch_lock_off">Off</string>
-    <string name="touch_lock_on_text">On: while a script runs, your touches on the screen are ignored, so nothing can disturb it; the icon shrinks briefly when you touch. Only the floating icon still works: tap it to open the console (Stop is there), hold it to stop the script. The script\'s own clicks go through as usual. The status bar, Home and Back are not blocked.</string>
-    <string name="touch_lock_off_text">Off: you can touch the screen while a script runs.</string>
+    <string name="touch_lock_text">Lock and unlock with the lock button in the console, also in the middle of a run: gold means locked. While a script runs and the lock is on, your touches on the screen are ignored, so nothing can disturb it; the icon shrinks briefly when you touch. Only the floating icon still works: tap it to open the console, hold it to stop the script. The script\'s own clicks go through as usual. The status bar, Home and Back are not blocked.</string>
+    <string name="lock_button_on">Touch lock is on: unlock</string>
+    <string name="lock_button_off">Touch lock is off: lock</string>
+    <string name="lock_on_status">Locked: your touches on the screen are ignored</string>
+    <string name="lock_on_later_status">Locked: touches are ignored while a script runs</string>
+    <string name="lock_off_status">Unlocked: you can touch the screen during a run</string>
+    <string name="lock_failed_status">The screen could not be locked</string>
     <string name="press_wait_title">When the app under a script stops answering</string>
     <string name="press_wait_on_text">On: Android shows a message with Wait and a button that closes the app when the app on screen has not answered a touch for 5 seconds. While a script runs, RPA Console presses Wait for you, so the app stays open and the script goes on. The script\'s touches are held while the message is up, and the log says which of the script\'s touches came before it.</string>
     <string name="press_wait_off_text">Off: that message stays until you answer it. The script\'s touches are still held while it is up, so none of them can land on the button that closes the app.</string>
